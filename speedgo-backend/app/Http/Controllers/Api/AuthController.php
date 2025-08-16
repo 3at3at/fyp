@@ -2,7 +2,7 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
-
+use App\Services\SmsService;
 
 use Illuminate\Http\Request;
 use App\Models\User;
@@ -12,17 +12,38 @@ use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\DB;
 class AuthController extends Controller
-{public function register(Request $request)
+{    public function register(Request $request)
     {
         try {
-            $validator = Validator::make($request->all(), [
+            // Check if phone number already exists as a customer
+            $existingCustomer = User::where('phone', $request->phone)->where('role', 'customer')->first();
+            if ($existingCustomer) {
+                return response()->json([
+                    'status' => false,
+                    'message' => 'This phone number is already registered as a customer',
+                    'errors' => ['phone' => ['This phone number is already registered as a customer']]
+                ], 422);
+            }
+
+            // Check if phone exists as driver
+            $existingDriver = User::where('phone', $request->phone)->where('role', 'driver')->first();
+            
+            // Create validation rules
+            $validationRules = [
                 'name'     => 'required|string|max:255',
-                'email'    => 'required|email|unique:users,email',
-                'phone'    => 'required|unique:users,phone|regex:/^[0-9]{8}$/',
-                'password' => 'required|min:6'
-            ], [
+                'password' => 'required|min:6',
+                'phone'    => 'required|regex:/^[0-9]{8}$/'
+            ];
+
+            // If phone exists as driver, don't validate email uniqueness
+            if ($existingDriver) {
+                $validationRules['email'] = 'required|email';
+            } else {
+                $validationRules['email'] = 'required|email|unique:users,email';
+            }
+
+            $validator = Validator::make($request->all(), $validationRules, [
                 'phone.regex' => 'Phone number must be 8 digits (e.g., 81338640)',
-                'phone.unique' => 'This phone number is already registered',
             ]);
 
             if ($validator->fails()) {
@@ -33,17 +54,31 @@ class AuthController extends Controller
                 ], 422);
             }
 
+            // Generate OTP
+            $otp = rand(1000, 9999);
+            
+            // Create new customer account
             $user = User::create([
                 'name'     => $request->name,
                 'email'    => $request->email,
                 'phone'    => $request->phone,
                 'password' => Hash::make($request->password),
-                'otp'      => rand(1000, 9999),
+                'role'     => 'customer',
+                'otp'      => $otp,
             ]);
+
+            // Send OTP via Email (instead of SMS for trial account)
+            $emailOtpService = new \App\Services\EmailOtpService();
+            $emailOtpService->sendOtp($request->email, $otp, $request->name);
+            
+            // Also try SMS as backup (will work for verified numbers only)
+            $smsService = new SmsService();
+            $phoneWithCountryCode = '+961' . $request->phone;
+            $smsService->sendOtp($phoneWithCountryCode, $otp, 'sms');
 
             return response()->json([
                 'status' => true,
-                'message' => 'User registered. OTP sent.',
+                'message' => 'User registered. OTP sent via email.',
                 'user' => $user
             ], 201);
 
@@ -65,7 +100,11 @@ class AuthController extends Controller
                 'phone' => 'required',
                 'otp'   => 'required',
             ]);
-            $user = User::where('phone', $request->phone)->first();
+            
+            // Find the most recent user with this phone number (for OTP verification)
+            $user = User::where('phone', $request->phone)
+                        ->orderBy('created_at', 'desc')
+                        ->first();
 
             if (!$user) {
                 return response()->json(['status' => false, 'message' => 'User not found'], 404);
@@ -121,12 +160,165 @@ public function login(Request $request)
     ]);
 }
 
+public function customerLogin(Request $request)
+{
+    $request->validate([
+        'phone' => 'required',
+        'password' => 'required',
+    ]);
+
+    // Find the most recent customer account with this phone number
+    $user = User::where('phone', $request->phone)
+                ->where('role', 'customer')
+                ->orderBy('created_at', 'desc')
+                ->first();
+
+    if (!$user || !Hash::check($request->password, $user->password)) {
+        return response()->json(['status' => false, 'message' => 'Invalid credentials'], 401);
+    }
+
+    $token = $user->createToken('customer-token')->plainTextToken;
+
+    return response()->json([
+        'status' => true,
+        'message' => 'Customer login successful',
+        'token' => $token,
+        'user' => $user,
+    ]);
+}
+
+public function driverLogin(Request $request)
+{
+    $request->validate([
+        'phone' => 'required',
+        'password' => 'required',
+    ]);
+
+    // Find the most recent driver account with this phone number
+    $user = User::where('phone', $request->phone)
+                ->where('role', 'driver')
+                ->orderBy('created_at', 'desc')
+                ->first();
+
+    if (!$user || !Hash::check($request->password, $user->password)) {
+        return response()->json(['status' => false, 'message' => 'Invalid credentials'], 401);
+    }
+
+    $token = $user->createToken('driver-token')->plainTextToken;
+
+    return response()->json([
+        'status' => true,
+        'message' => 'Driver login successful',
+        'token' => $token,
+        'user' => $user,
+    ]);
+}
+
 
     public function logout(Request $request)
     {
         $request->user()->currentAccessToken()->delete();
 
         return response()->json(['message' => 'Logged out']);
+    }
+
+    /**
+     * Resend OTP to user's phone number
+     */
+    public function resendOtp(Request $request)
+    {
+        try {
+            $request->validate([
+                'phone' => 'required|regex:/^[0-9]{8}$/',
+            ]);
+
+            // Find the most recent user with this phone number
+            $user = User::where('phone', $request->phone)
+                        ->orderBy('created_at', 'desc')
+                        ->first();
+
+            if (!$user) {
+                return response()->json([
+                    'status' => false,
+                    'message' => 'User not found'
+                ], 404);
+            }
+
+            // Generate new OTP
+            $newOtp = rand(1000, 9999);
+            $user->otp = $newOtp;
+            $user->save();
+
+            // Send new OTP via Email (primary method for trial account)
+            $emailOtpService = new \App\Services\EmailOtpService();
+            $emailOtpService->sendOtp($user->email, $newOtp, $user->name);
+            
+            // Also try SMS as backup (will work for verified numbers only)
+            $smsService = new SmsService();
+            $phoneWithCountryCode = '+961' . $request->phone;
+            $smsService->sendOtp($phoneWithCountryCode, $newOtp, 'sms');
+
+            return response()->json([
+                'status' => true,
+                'message' => 'New OTP sent via email',
+                'user' => $user
+            ]);
+
+        } catch (\Exception $e) {
+            Log::error('Resend OTP failed: ' . $e->getMessage());
+            return response()->json([
+                'status' => false,
+                'message' => 'Failed to resend OTP',
+                'error' => $e->getMessage()
+            ], 500);
+        }
+    }
+
+    /**
+     * Manually verify user (for trial account limitations)
+     */
+    public function manualVerify(Request $request)
+    {
+        try {
+            $request->validate([
+                'phone' => 'required',
+                'admin_code' => 'required|in:SPEEDGO2024', // Simple admin code
+            ]);
+            
+            $user = User::where('phone', $request->phone)
+                        ->where('otp', '!=', null)
+                        ->orderBy('created_at', 'desc')
+                        ->first();
+
+            if (!$user) {
+                return response()->json([
+                    'status' => false, 
+                    'message' => 'User not found or already verified'
+                ], 404);
+            }
+
+            // Clear OTP and mark as verified
+            $user->otp = null;
+            $user->save();
+
+            // Generate token
+            $token = $user->createToken('customer-token')->plainTextToken;
+
+            return response()->json([
+                'status' => true,
+                'message' => 'User manually verified successfully',
+                'token' => $token,
+                'user' => $user,
+            ]);
+
+        } catch (\Exception $e) {
+            Log::error('Manual verification failed: ' . $e->getMessage());
+            return response()->json([
+                'status' => false,
+                'message' => 'Manual verification failed',
+                'error' => $e->getMessage()
+            ], 500);
+        }
     }
 
 

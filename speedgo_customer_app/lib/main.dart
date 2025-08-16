@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:speedgo_customer_app/auth/bloc/auth_bloc.dart';
-import 'package:speedgo_customer_app/auth/bloc/auth_event.dart';
 import 'package:speedgo_customer_app/auth/bloc/auth_state.dart';
 import 'package:speedgo_customer_app/auth/repository/auth_repository.dart';
 import 'package:speedgo_customer_app/auth/screens/login_screen.dart';
@@ -13,6 +12,8 @@ import 'package:speedgo_customer_app/features/profile/screens/ride_history_scree
 import 'package:speedgo_customer_app/features/profile/screens/settings_screen.dart';
 import 'package:speedgo_customer_app/features/profile/screens/edit_profile_screen.dart';
 import 'package:speedgo_customer_app/features/profile/screens/emergency_contacts_screen.dart';
+import 'package:speedgo_customer_app/features/tracking/screens/tracking_test_screen.dart';
+import 'package:speedgo_customer_app/features/tracking/screens/active_rides_screen.dart';
 
 void main() {
   runApp(const MyApp());
@@ -41,7 +42,9 @@ class MyApp extends StatelessWidget {
           '/ride-history': (context) => const RideHistoryScreen(),
           '/settings': (context) => const SettingsScreen(),
           '/edit-profile': (context) => const EditProfileScreen(),
-          '/emergency-contacts': (context) => const EmergencyContactsScreen(),
+                     '/emergency-contacts': (context) => const EmergencyContactsScreen(),
+           '/tracking-test': (context) => const TrackingTestScreen(),
+           '/active-rides': (context) => const ActiveRidesScreen(),
         },
       ),
     );
@@ -55,6 +58,8 @@ class AuthWrapper extends StatelessWidget {
   Widget build(BuildContext context) {
     return BlocListener<AuthBloc, AuthState>(
       listener: (context, state) {
+        // Only navigate to home after successful OTP verification (AuthSuccess)
+        // Don't navigate on AuthRegistrationSuccess - let the registration screen handle that
         if (state is AuthSuccess) {
           Navigator.of(context).pushReplacementNamed('/home');
         }

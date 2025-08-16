@@ -7,7 +7,7 @@ class AuthRepository {
 
   Future<void> login(String phone, String password) async {
     final response = await http.post(
-      Uri.parse('$_baseUrl/login'),
+      Uri.parse('$_baseUrl/driver/login'),
       headers: <String, String>{
         'Content-Type': 'application/json; charset=UTF-8',
         'Accept': 'application/json',
@@ -16,13 +16,10 @@ class AuthRepository {
     );
     final responseBody = jsonDecode(response.body);
 
-    if (responseBody['status'] == true &&
-        responseBody['user']['role'] == 'driver') {
+    if (responseBody['status'] == true) {
       final token = responseBody['token'];
       final prefs = await SharedPreferences.getInstance();
       await prefs.setString('token', token);
-    } else if (responseBody['status'] == true) {
-      throw Exception('Not a driver account');
     } else {
       throw Exception(responseBody['message'] ?? 'Failed to login');
     }

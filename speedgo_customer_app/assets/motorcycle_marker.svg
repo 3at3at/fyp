@@ -1,0 +1,29 @@
+<svg width="48" height="48" viewBox="0 0 48 48" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <!-- Motorcycle Body -->
+  <path d="M8 32C8 28.6863 10.6863 26 14 26H34C37.3137 26 40 28.6863 40 32C40 35.3137 37.3137 38 34 38H14C10.6863 38 8 35.3137 8 32Z" fill="#2196F3"/>
+  
+  <!-- Motorcycle Seat -->
+  <path d="M16 28C16 26.8954 16.8954 26 18 26H30C31.1046 26 32 26.8954 32 28V30C32 31.1046 31.1046 32 30 32H18C16.8954 32 16 31.1046 16 30V28Z" fill="#1976D2"/>
+  
+  <!-- Front Wheel -->
+  <circle cx="12" cy="32" r="4" fill="#424242"/>
+  <circle cx="12" cy="32" r="2" fill="#757575"/>
+  
+  <!-- Back Wheel -->
+  <circle cx="36" cy="32" r="4" fill="#424242"/>
+  <circle cx="36" cy="32" r="2" fill="#757575"/>
+  
+  <!-- Handlebar -->
+  <rect x="10" y="24" width="2" height="6" fill="#424242"/>
+  <rect x="36" y="24" width="2" height="6" fill="#424242"/>
+  
+  <!-- Headlight -->
+  <circle cx="14" cy="28" r="1" fill="#FFD700"/>
+  
+  <!-- Exhaust Pipe -->
+  <rect x="38" y="30" width="2" height="4" fill="#424242"/>
+  
+  <!-- Speed Lines -->
+  <path d="M6 20L8 22L6 24" stroke="#2196F3" stroke-width="1" fill="none"/>
+  <path d="M42 20L44 22L42 24" stroke="#2196F3" stroke-width="1" fill="none"/>
+</svg>

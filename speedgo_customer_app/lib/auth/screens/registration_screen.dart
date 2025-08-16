@@ -4,6 +4,7 @@ import 'package:speedgo_customer_app/auth/bloc/auth_bloc.dart';
 import 'package:speedgo_customer_app/auth/bloc/auth_event.dart';
 import 'package:speedgo_customer_app/auth/bloc/auth_state.dart';
 import 'package:speedgo_customer_app/auth/screens/login_screen.dart';
+import 'package:speedgo_customer_app/auth/screens/otp_screen.dart';
 import 'package:speedgo_customer_app/features/home/screens/home_screen.dart';
 
 class RegistrationScreen extends StatelessWidget {
@@ -24,6 +25,14 @@ class RegistrationScreen extends StatelessWidget {
                 shape: RoundedRectangleBorder(
                   borderRadius: BorderRadius.circular(10),
                 ),
+              ),
+            );
+          }
+          if (state is AuthRegistrationSuccess) {
+            // Navigate to OTP verification screen
+            Navigator.of(context).pushReplacement(
+              MaterialPageRoute(
+                builder: (context) => OtpScreen(phone: state.phone),
               ),
             );
           }
@@ -48,6 +57,7 @@ class RegistrationForm extends StatefulWidget {
 
 class _RegistrationFormState extends State<RegistrationForm> {
   final _nameController = TextEditingController();
+  final _emailController = TextEditingController();
   final _phoneController = TextEditingController();
   final _passwordController = TextEditingController();
   final _confirmPasswordController = TextEditingController();
@@ -57,6 +67,7 @@ class _RegistrationFormState extends State<RegistrationForm> {
   @override
   void dispose() {
     _nameController.dispose();
+    _emailController.dispose();
     _phoneController.dispose();
     _passwordController.dispose();
     _confirmPasswordController.dispose();
@@ -146,6 +157,15 @@ class _RegistrationFormState extends State<RegistrationForm> {
                 controller: _nameController,
                 hintText: 'Full Name',
                 icon: Icons.person_outline,
+              ),
+              const SizedBox(height: 20),
+
+              // Email Field
+              _buildTextField(
+                controller: _emailController,
+                hintText: 'Email Address',
+                icon: Icons.email_outlined,
+                keyboardType: TextInputType.emailAddress,
               ),
               const SizedBox(height: 20),
 
@@ -410,7 +430,7 @@ class _RegistrationFormState extends State<RegistrationForm> {
             context.read<AuthBloc>().add(
               RegistrationRequested(
                 name: _nameController.text,
-                email: '', // Empty email since we're not using it
+                email: _emailController.text,
                 phone: _phoneController.text,
                 password: _passwordController.text,
                 passwordConfirmation: _confirmPasswordController.text,

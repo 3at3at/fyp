@@ -52,16 +52,13 @@ class _ManualLocationScreenState extends State<ManualLocationScreen> {
       }
 
       final response = await http.post(
-        Uri.parse('http://192.168.10.81:8000/api/driver/update-location'),
+        Uri.parse('http://192.168.10.60:8000/api/gps/update-location'),
         headers: {
           'Authorization': 'Bearer $token',
           'Accept': 'application/json',
           'Content-Type': 'application/json',
         },
-        body: jsonEncode({
-          'latitude': lat,
-          'longitude': lng,
-        }),
+        body: jsonEncode({'latitude': lat, 'longitude': lng}),
       );
 
       if (response.statusCode == 200) {
@@ -89,9 +86,7 @@ class _ManualLocationScreenState extends State<ManualLocationScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(
-        title: const Text('Manual Location Update'),
-      ),
+      appBar: AppBar(title: const Text('Manual Location Update')),
       body: Padding(
         padding: const EdgeInsets.all(16.0),
         child: Column(
@@ -99,10 +94,7 @@ class _ManualLocationScreenState extends State<ManualLocationScreen> {
           children: [
             const Text(
               'Set Driver Location Manually',
-              style: TextStyle(
-                fontSize: 20,
-                fontWeight: FontWeight.bold,
-              ),
+              style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
               textAlign: TextAlign.center,
             ),
             const SizedBox(height: 20),
@@ -128,41 +120,42 @@ class _ManualLocationScreenState extends State<ManualLocationScreen> {
             const SizedBox(height: 20),
             ElevatedButton(
               onPressed: _isLoading ? null : _updateLocation,
-              child: _isLoading
-                  ? const CircularProgressIndicator()
-                  : const Text('Update Location'),
+              child:
+                  _isLoading
+                      ? const CircularProgressIndicator()
+                      : const Text('Update Location'),
             ),
             const SizedBox(height: 16),
             if (_message != null)
               Container(
                 padding: const EdgeInsets.all(12),
                 decoration: BoxDecoration(
-                  color: _message!.contains('successfully') 
-                      ? Colors.green.withOpacity(0.1)
-                      : Colors.red.withOpacity(0.1),
+                  color:
+                      _message!.contains('successfully')
+                          ? Colors.green.withOpacity(0.1)
+                          : Colors.red.withOpacity(0.1),
                   borderRadius: BorderRadius.circular(8),
                   border: Border.all(
-                    color: _message!.contains('successfully') 
-                        ? Colors.green 
-                        : Colors.red,
+                    color:
+                        _message!.contains('successfully')
+                            ? Colors.green
+                            : Colors.red,
                   ),
                 ),
                 child: Text(
                   _message!,
                   style: TextStyle(
-                    color: _message!.contains('successfully') 
-                        ? Colors.green 
-                        : Colors.red,
+                    color:
+                        _message!.contains('successfully')
+                            ? Colors.green
+                            : Colors.red,
                   ),
                 ),
               ),
             const SizedBox(height: 20),
             const Text(
               'Note: This will override the automatic GPS location for this driver.',
-              style: TextStyle(
-                fontSize: 12,
-                color: Colors.grey,
-              ),
+              style: TextStyle(fontSize: 12, color: Colors.grey),
               textAlign: TextAlign.center,
             ),
           ],
@@ -170,4 +163,4 @@ class _ManualLocationScreenState extends State<ManualLocationScreen> {
       ),
     );
   }
-} 
+}

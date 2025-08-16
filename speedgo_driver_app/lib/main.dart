@@ -432,23 +432,29 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Widget _buildBody() {
-    return SingleChildScrollView(
-      padding: const EdgeInsets.all(16),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          // Welcome Section
-          _buildWelcomeSection(),
-          const SizedBox(height: 24),
+    return Stack(
+      children: [
+        SingleChildScrollView(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              // Welcome Section
+              _buildWelcomeSection(),
+              const SizedBox(height: 24),
 
-          // Stats Section
-          _buildStatsSection(),
-          const SizedBox(height: 24),
+              // Stats Section
+              _buildStatsSection(),
+              const SizedBox(height: 24),
 
-          // Action Buttons
-          _buildActionButtons(),
-        ],
-      ),
+              // Action Buttons
+              _buildActionButtons(),
+            ],
+          ),
+        ),
+        // Add automatic location tracking
+        const DriverLocationUpdater(),
+      ],
     );
   }
 
@@ -615,13 +621,18 @@ class _HomeScreenState extends State<HomeScreen> {
         ),
         const SizedBox(height: 12),
 
-        // Manual Location Button
+        // Manual Location Button - DISABLED FOR GPS ONLY
         _buildActionButton(
-          title: 'Set Location',
-          subtitle: 'Update your position manually',
-          icon: Icons.location_on,
-          color: const Color(0xFFE67E22),
-          onTap: () => Navigator.pushNamed(context, '/manual_location'),
+          title: 'GPS Only',
+          subtitle: 'Live GPS tracking active',
+          icon: Icons.gps_fixed,
+          color: const Color(0xFF27AE60),
+          onTap: () => ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text('Live GPS tracking is active!'),
+              backgroundColor: Colors.green,
+            ),
+          ),
         ),
       ],
     );

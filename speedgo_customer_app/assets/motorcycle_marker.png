@@ -1,0 +1,29 @@
+# Motorcycle Icon (48x48 PNG)
+
+This is a placeholder for a motorcycle icon. 
+
+To create the actual PNG file:
+
+1. **Option 1: Use Online Converter**
+   - Go to: https://convertio.co/svg-png/
+   - Upload the motorcycle_marker.svg file
+   - Download as PNG
+
+2. **Option 2: Use Flutter Icons**
+   - Replace the motorcycle icon with a Flutter icon:
+   - Icons.motorcycle (from Material Icons)
+
+3. **Option 3: Download Free Icon**
+   - Go to: https://www.flaticon.com/free-icon/motorcycle_1234567
+   - Download a motorcycle icon
+   - Save as motorcycle_marker.png
+
+4. **Option 4: Use Emoji**
+   - Copy: 🏍️
+   - Convert to PNG using online tools
+
+The icon should be:
+- Size: 48x48 pixels
+- Background: Transparent
+- Format: PNG
+- Color: Blue (#2196F3) to match your app theme

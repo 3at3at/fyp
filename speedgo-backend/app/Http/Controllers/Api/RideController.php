@@ -15,6 +15,10 @@ class RideController extends Controller
         $validator = Validator::make($request->all(), [
             'pickup_location'   => 'required|string',
             'dropoff_location'  => 'required|string',
+            'pickup_latitude'   => 'nullable|numeric',
+            'pickup_longitude'  => 'nullable|numeric',
+            'destination_latitude' => 'nullable|numeric',
+            'destination_longitude' => 'nullable|numeric',
             'scheduled_at'      => 'nullable|date',
             'vehicle_type'      => 'required|string',
             'payment_method'    => 'required|string',
@@ -67,9 +71,13 @@ class RideController extends Controller
         }
 
         $ride = Ride::create([
-            'user_id'          => Auth::id(),
+            'customer_id'      => $request->user()->id,
             'pickup_location'  => $request->pickup_location,
             'dropoff_location' => $request->dropoff_location,
+            'pickup_latitude'  => $request->pickup_latitude,
+            'pickup_longitude' => $request->pickup_longitude,
+            'destination_latitude' => $request->destination_latitude,
+            'destination_longitude' => $request->destination_longitude,
             'scheduled_at'     => $scheduledAt,
             'vehicle_type'     => $request->vehicle_type,
             'payment_method'   => $request->payment_method,
@@ -89,7 +97,7 @@ class RideController extends Controller
         ]);
 
         $ride = Ride::where('id', $request->ride_id)
-                    ->where('user_id', Auth::id())
+                    ->where('customer_id', $request->user()->id)
                     ->first();
 
         if (!$ride) {
@@ -106,13 +114,68 @@ class RideController extends Controller
         return response()->json(['message' => 'Ride cancelled']);
     }
 
-    public function rideHistory()
+    public function rideHistory(Request $request)
     {
-        $rides = Ride::where('user_id', Auth::id())
+        $rides = Ride::where('customer_id', $request->user()->id)
                      ->orderBy('created_at', 'desc')
                      ->get();
 
         return response()->json($rides);
+    }
+
+    /**
+     * Get customer's active rides for GPS tracking
+     */
+    public function getActiveRides(Request $request)
+    {
+        try {
+            $customerId = $request->user()->id;
+            
+            // Get rides that are accepted, in progress, or started
+            $activeRides = Ride::where('customer_id', $customerId)
+                ->whereIn('status', ['accepted', 'in_progress', 'started'])
+                ->whereNotNull('driver_id') // Only rides with assigned drivers
+                ->with(['driver:id,name,phone', 'driverLocation'])
+                ->get()
+                ->map(function ($ride) {
+                    return [
+                        'ride_id' => $ride->id,
+                        'driver_id' => $ride->driver_id,
+                        'driver_name' => $ride->driver->name,
+                        'driver_phone' => $ride->driver->phone,
+                        'pickup_location' => $ride->pickup_location,
+                        'dropoff_location' => $ride->dropoff_location,
+                        'pickup_latitude' => $ride->pickup_latitude,
+                        'pickup_longitude' => $ride->pickup_longitude,
+                        'destination_latitude' => $ride->destination_latitude,
+                        'destination_longitude' => $ride->destination_longitude,
+                        'status' => $ride->status,
+                        'driver_location' => $ride->driverLocation ? [
+                            'latitude' => $ride->driverLocation->latitude,
+                            'longitude' => $ride->driverLocation->longitude,
+                            'speed' => $ride->driverLocation->speed,
+                            'last_updated' => $ride->driverLocation->last_updated
+                        ] : null,
+                        'created_at' => $ride->created_at
+                    ];
+                });
+
+            return response()->json([
+                'status' => true,
+                'data' => [
+                    'active_rides' => $activeRides,
+                    'count' => $activeRides->count()
+                ]
+            ]);
+
+        } catch (\Exception $e) {
+            \Log::error('Get active rides failed: ' . $e->getMessage());
+            return response()->json([
+                'status' => false,
+                'message' => 'Failed to get active rides',
+                'error' => $e->getMessage()
+            ], 500);
+        }
     }
     public function estimateFare(Request $request)
 {
@@ -178,7 +241,7 @@ $data = $response->json();
         $request->validate(['ride_id' => 'required|exists:rides,id']);
 
         $ride = Ride::where('id', $request->ride_id)
-                    ->where('user_id', Auth::id())
+                    ->where('customer_id', $request->user()->id)
                     ->first();
 
         if (!$ride) {
@@ -591,9 +654,24 @@ $data = $response->json();
         if (!$driver || $driver->role !== 'driver') {
             return response()->json(['message' => 'Not authorized'], 403);
         }
+        
+        // Update user table
         $driver->latitude = $request->latitude;
         $driver->longitude = $request->longitude;
         $driver->save();
+        
+        // Also update driver_locations table for GPS tracking
+        \App\Models\DriverLocation::updateOrCreate(
+            ['driver_id' => $driver->id],
+            [
+                'latitude' => $request->latitude,
+                'longitude' => $request->longitude,
+                'speed' => $request->speed ?? null,
+                'status' => $request->status ?? 'available',
+                'last_updated' => now()
+            ]
+        );
+        
         return response()->json(['message' => 'Location updated']);
     }
 

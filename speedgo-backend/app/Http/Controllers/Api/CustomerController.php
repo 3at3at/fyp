@@ -8,7 +8,7 @@ use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Validator;
 use App\Models\Customer;
 use App\Models\Ride;
-use App\Models\EmergencyContact;
+use App\Models\emergency_contacts;
 
 class CustomerController extends Controller
 {
@@ -127,7 +127,9 @@ class CustomerController extends Controller
     {
         $customer = Auth::user();
         
-        $contacts = EmergencyContact::where('customer_id', $customer->id)
+        \Log::info('Getting emergency contacts for user: ' . $customer->id);
+        
+        $contacts = emergency_contacts::where('user_id', $customer->id)
             ->orderBy('created_at', 'desc')
             ->get()
             ->map(function ($contact) {
@@ -135,10 +137,12 @@ class CustomerController extends Controller
                     'id' => $contact->id,
                     'name' => $contact->name,
                     'phone' => $contact->phone,
-                    'relationship' => $contact->relationship,
+                    'relationship' => $contact->relationship ?? 'Contact',
                     'created_at' => $contact->created_at,
                 ];
             });
+
+        \Log::info('Found ' . $contacts->count() . ' contacts');
 
         return response()->json([
             'contacts' => $contacts
@@ -150,6 +154,8 @@ class CustomerController extends Controller
      */
     public function addEmergencyContact(Request $request)
     {
+        \Log::info('Adding emergency contact', $request->all());
+        
         $validator = Validator::make($request->all(), [
             'name' => 'required|string|max:255',
             'phone' => 'required|string|max:20',
@@ -157,6 +163,7 @@ class CustomerController extends Controller
         ]);
 
         if ($validator->fails()) {
+            \Log::error('Validation failed', $validator->errors()->toArray());
             return response()->json([
                 'message' => 'Validation failed',
                 'errors' => $validator->errors()
@@ -164,23 +171,33 @@ class CustomerController extends Controller
         }
 
         $customer = Auth::user();
+        \Log::info('Creating contact for user: ' . $customer->id);
         
-        $contact = EmergencyContact::create([
-            'customer_id' => $customer->id,
-            'name' => $request->name,
-            'phone' => $request->phone,
-            'relationship' => $request->relationship ?? 'Contact',
-        ]);
+        try {
+            $contact = emergency_contacts::create([
+                'user_id' => $customer->id,
+                'name' => $request->name,
+                'phone' => $request->phone,
+                'relationship' => $request->relationship ?? 'Contact',
+            ]);
+            
+            \Log::info('Contact created successfully', ['contact_id' => $contact->id]);
 
-        return response()->json([
-            'message' => 'Emergency contact added successfully',
-            'contact' => [
-                'id' => $contact->id,
-                'name' => $contact->name,
-                'phone' => $contact->phone,
-                'relationship' => $contact->relationship,
-            ]
-        ], 201);
+            return response()->json([
+                'message' => 'Emergency contact added successfully',
+                'contact' => [
+                    'id' => $contact->id,
+                    'name' => $contact->name,
+                    'phone' => $contact->phone,
+                    'relationship' => $contact->relationship,
+                ]
+            ], 201);
+        } catch (\Exception $e) {
+            \Log::error('Error creating contact: ' . $e->getMessage());
+            return response()->json([
+                'message' => 'Error creating contact: ' . $e->getMessage()
+            ], 500);
+        }
     }
 
     /**
@@ -188,6 +205,16 @@ class CustomerController extends Controller
      */
     public function updateEmergencyContact(Request $request, $id)
     {
+        \Log::info('=== UPDATE EMERGENCY CONTACT CALLED ===');
+        \Log::info('Updating emergency contact', [
+            'id' => $id, 
+            'id_type' => gettype($id),
+            'data' => $request->all(),
+            'method' => $request->method(),
+            'url' => $request->url(),
+            'headers' => $request->headers->all()
+        ]);
+        
         $validator = Validator::make($request->all(), [
             'name' => 'required|string|max:255',
             'phone' => 'required|string|max:20',
@@ -195,6 +222,7 @@ class CustomerController extends Controller
         ]);
 
         if ($validator->fails()) {
+            \Log::error('Validation failed for update', $validator->errors()->toArray());
             return response()->json([
                 'message' => 'Validation failed',
                 'errors' => $validator->errors()
@@ -202,32 +230,43 @@ class CustomerController extends Controller
         }
 
         $customer = Auth::user();
+        \Log::info('Updating contact for user: ' . $customer->id);
         
-        $contact = EmergencyContact::where('id', $id)
-            ->where('customer_id', $customer->id)
+        $contact = emergency_contacts::where('id', $id)
+            ->where('user_id', $customer->id)
             ->first();
 
         if (!$contact) {
+            \Log::error('Contact not found for update', ['id' => $id, 'user_id' => $customer->id]);
             return response()->json([
                 'message' => 'Emergency contact not found'
             ], 404);
         }
 
-        $contact->update([
-            'name' => $request->name,
-            'phone' => $request->phone,
-            'relationship' => $request->relationship ?? 'Contact',
-        ]);
+        try {
+            $contact->update([
+                'name' => $request->name,
+                'phone' => $request->phone,
+                'relationship' => $request->relationship ?? 'Contact',
+            ]);
+            
+            \Log::info('Contact updated successfully', ['contact_id' => $contact->id]);
 
-        return response()->json([
-            'message' => 'Emergency contact updated successfully',
-            'contact' => [
-                'id' => $contact->id,
-                'name' => $contact->name,
-                'phone' => $contact->phone,
-                'relationship' => $contact->relationship,
-            ]
-        ]);
+            return response()->json([
+                'message' => 'Emergency contact updated successfully',
+                'contact' => [
+                    'id' => $contact->id,
+                    'name' => $contact->name,
+                    'phone' => $contact->phone,
+                    'relationship' => $contact->relationship,
+                ]
+            ]);
+        } catch (\Exception $e) {
+            \Log::error('Error updating contact: ' . $e->getMessage());
+            return response()->json([
+                'message' => 'Error updating contact: ' . $e->getMessage()
+            ], 500);
+        }
     }
 
     /**
@@ -235,22 +274,41 @@ class CustomerController extends Controller
      */
     public function deleteEmergencyContact(Request $request, $id)
     {
-        $customer = Auth::user();
+        \Log::info('=== DELETE EMERGENCY CONTACT CALLED ===');
+        \Log::info('Deleting emergency contact', [
+            'id' => $id,
+            'id_type' => gettype($id),
+            'method' => $request->method(),
+            'url' => $request->url(),
+            'headers' => $request->headers->all()
+        ]);
         
-        $contact = EmergencyContact::where('id', $id)
-            ->where('customer_id', $customer->id)
+        $customer = Auth::user();
+        \Log::info('Deleting contact for user: ' . $customer->id);
+        
+        $contact = emergency_contacts::where('id', $id)
+            ->where('user_id', $customer->id)
             ->first();
 
         if (!$contact) {
+            \Log::error('Contact not found for deletion', ['id' => $id, 'user_id' => $customer->id]);
             return response()->json([
                 'message' => 'Emergency contact not found'
             ], 404);
         }
 
-        $contact->delete();
+        try {
+            $contact->delete();
+            \Log::info('Contact deleted successfully', ['contact_id' => $id]);
 
-        return response()->json([
-            'message' => 'Emergency contact deleted successfully'
-        ]);
+            return response()->json([
+                'message' => 'Emergency contact deleted successfully'
+            ]);
+        } catch (\Exception $e) {
+            \Log::error('Error deleting contact: ' . $e->getMessage());
+            return response()->json([
+                'message' => 'Error deleting contact: ' . $e->getMessage()
+            ], 500);
+        }
     }
 }

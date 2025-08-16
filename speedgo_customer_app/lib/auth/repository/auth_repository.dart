@@ -7,7 +7,7 @@ class AuthRepository {
 
   Future<void> login(String phone, String password) async {
     final response = await http.post(
-      Uri.parse('$_baseUrl/login'),
+      Uri.parse('$_baseUrl/customer/login'),
       headers: <String, String>{
         'Content-Type': 'application/json; charset=UTF-8',
         'Accept': 'application/json',
@@ -48,7 +48,6 @@ class AuthRepository {
         'email': email,
         'phone': phone,
         'password': password,
-        'password_confirmation': passwordConfirmation,
       }),
     );
 

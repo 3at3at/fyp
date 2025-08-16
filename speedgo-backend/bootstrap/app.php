@@ -17,7 +17,8 @@ return Application::configure(basePath: dirname(__DIR__))
             'register',
             'login',
             'update',
-            ' bookRide'
+            ' bookRide',
+            'emergency-contacts/*'
         ]);
     })
     ->withExceptions(function (Exceptions $exceptions) {
