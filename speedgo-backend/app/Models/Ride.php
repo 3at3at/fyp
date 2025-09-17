@@ -29,7 +29,13 @@ class Ride extends Model
         'status',
         'accepted_at',
         'started_at',
-        'completed_at'
+        'completed_at',
+        'ai_fare',
+        'base_fare',
+        'final_fare',
+        'fare_factors',
+        'fare_confidence',
+        'fare_calculated_at'
     ];
 
     protected $casts = [
@@ -41,7 +47,13 @@ class Ride extends Model
         'destination_longitude' => 'decimal:8',
         'accepted_at' => 'datetime',
         'started_at' => 'datetime',
-        'completed_at' => 'datetime'
+        'completed_at' => 'datetime',
+        'ai_fare' => 'float',
+        'base_fare' => 'float',
+        'final_fare' => 'float',
+        'fare_factors' => 'array',
+        'fare_confidence' => 'float',
+        'fare_calculated_at' => 'datetime'
     ];
 
     public function customer()

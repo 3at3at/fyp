@@ -72,8 +72,8 @@ class CustomerController extends Controller
     {
         $customer = Auth::user();
         
-        $rides = Ride::where('user_id', $customer->id)
-            ->with(['driver:id,name,phone'])
+        $rides = Ride::where('customer_id', $customer->id)
+            ->with(['driver:id,name,phone,motorcycle_brand,motorcycle_model,motorcycle_color,license_plate,motorcycle_year'])
             ->orderBy('created_at', 'desc')
             ->get()
             ->map(function ($ride) {
@@ -82,13 +82,27 @@ class CustomerController extends Controller
                     'pickup_location' => $ride->pickup_location,
                     'dropoff_location' => $ride->dropoff_location,
                     'status' => $ride->status,
-                    'fare' => $ride->fare,
+                    'fare' => $ride->fare ?? 0.0,
+                    'ai_fare' => $ride->ai_fare,
+                    'base_fare' => $ride->base_fare,
+                    'final_fare' => $ride->final_fare,
+                    'fare_factors' => $ride->fare_factors,
+                    'fare_confidence' => $ride->fare_confidence,
+                    'fare_calculated_at' => $ride->fare_calculated_at,
+                    'completed_at' => $ride->completed_at,
                     'created_at' => $ride->created_at,
                     'scheduled_at' => $ride->scheduled_at,
-                    'driver' => $ride->driver ? [
+                    'driver' => $ride->driver && $ride->driver->id ? [
                         'id' => $ride->driver->id,
-                        'name' => $ride->driver->name,
-                        'phone' => $ride->driver->phone,
+                        'name' => $ride->driver->name ?? 'Unknown Driver',
+                        'phone' => $ride->driver->phone ?? 'N/A',
+                        'motorcycle' => [
+                            'brand' => $ride->driver->motorcycle_brand,
+                            'model' => $ride->driver->motorcycle_model,
+                            'color' => $ride->driver->motorcycle_color,
+                            'license_plate' => $ride->driver->license_plate,
+                            'year' => $ride->driver->motorcycle_year,
+                        ],
                     ] : null,
                 ];
             });
@@ -105,11 +119,11 @@ class CustomerController extends Controller
     {
         $customer = Auth::user();
         
-        $totalRides = Ride::where('user_id', $customer->id)->count();
-        $totalSpent = Ride::where('user_id', $customer->id)
+        $totalRides = Ride::where('customer_id', $customer->id)->count();
+        $totalSpent = Ride::where('customer_id', $customer->id)
             ->where('status', 'completed')
             ->sum('fare');
-        $completedRides = Ride::where('user_id', $customer->id)
+        $completedRides = Ride::where('customer_id', $customer->id)
             ->where('status', 'completed')
             ->count();
 

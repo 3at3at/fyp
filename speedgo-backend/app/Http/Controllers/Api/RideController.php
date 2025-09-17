@@ -8,6 +8,7 @@ use App\Models\Ride;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
 class RideController extends Controller
 {
     public function bookRide(Request $request)
@@ -23,6 +24,10 @@ class RideController extends Controller
             'vehicle_type'      => 'required|string',
             'payment_method'    => 'required|string',
             'stops'             => 'nullable|array',
+            'ai_fare'           => 'nullable|numeric|min:0',
+            'base_fare'         => 'nullable|numeric|min:0',
+            'fare_factors'      => 'nullable|array',
+            'fare_confidence'   => 'nullable|numeric|min:0|max:1',
             // Remove driver_id requirement - drivers will accept requests
         ]);
 
@@ -84,7 +89,16 @@ class RideController extends Controller
             'status'           => 'pending',
             'stops'            => json_encode($request->stops),
             'driver_id'        => null, // No driver assigned initially
+            'ai_fare'          => $request->ai_fare,
+            'base_fare'        => $request->base_fare,
+            'final_fare'       => $request->ai_fare, // Set final fare to AI fare initially
+            'fare_factors'     => $request->fare_factors ? json_encode($request->fare_factors) : null,
+            'fare_confidence'  => $request->fare_confidence,
+            'fare_calculated_at' => now(),
         ]);
+
+        // Note: Driver notifications will be handled by client-side polling (same as ride acceptance)
+        \Log::info("New ride request created - Drivers will be notified via polling - Ride ID: {$ride->id}, Customer ID: {$ride->customer_id}");
 
         return response()->json(['message' => 'Ride request created successfully', 'ride' => $ride]);
     }
@@ -98,20 +112,32 @@ class RideController extends Controller
 
         $ride = Ride::where('id', $request->ride_id)
                     ->where('customer_id', $request->user()->id)
+                    ->with(['driver']) // Load driver relationship if assigned
                     ->first();
 
         if (!$ride) {
             return response()->json(['message' => 'Ride not found'], 404);
         }
 
-        if ($ride->status !== 'pending') {
-            return response()->json(['message' => 'Cannot cancel a non-pending ride'], 400);
+        // Allow cancellation for pending, accepted, and in_progress rides
+        $allowedStatuses = ['pending', 'accepted', 'in_progress'];
+        if (!in_array($ride->status, $allowedStatuses)) {
+            return response()->json([
+                'message' => "Cannot cancel ride. Current status: {$ride->status}. Allowed statuses: " . implode(', ', $allowedStatuses)
+            ], 400);
         }
 
+        $oldStatus = $ride->status;
         $ride->status = 'cancelled';
         $ride->save();
 
-        return response()->json(['message' => 'Ride cancelled']);
+        // Note: Notification will be handled by client-side polling (same as ride acceptance)
+        \Log::info("Ride cancelled by customer - Status: {$oldStatus} -> cancelled - Driver ID: {$ride->driver_id}, Ride ID: {$ride->id}");
+
+        return response()->json([
+            'message' => 'Ride cancelled successfully',
+            'previous_status' => $oldStatus
+        ]);
     }
 
     public function rideHistory(Request $request)
@@ -131,18 +157,27 @@ class RideController extends Controller
         try {
             $customerId = $request->user()->id;
             
-            // Get rides that are accepted, in progress, or started
+            // Simplified and optimized query - only get active rides first
             $activeRides = Ride::where('customer_id', $customerId)
                 ->whereIn('status', ['accepted', 'in_progress', 'started'])
-                ->whereNotNull('driver_id') // Only rides with assigned drivers
-                ->with(['driver:id,name,phone', 'driverLocation'])
+                ->whereNotNull('driver_id')
+                ->with(['driver:id,name,phone,motorcycle_brand,motorcycle_model,motorcycle_color,license_plate,motorcycle_year'])
+                ->orderBy('created_at', 'desc')
+                ->limit(5) // Limit to 5 active rides for performance
                 ->get()
                 ->map(function ($ride) {
                     return [
                         'ride_id' => $ride->id,
                         'driver_id' => $ride->driver_id,
-                        'driver_name' => $ride->driver->name,
-                        'driver_phone' => $ride->driver->phone,
+                        'driver_name' => $ride->driver->name ?? 'Unknown',
+                        'driver_phone' => $ride->driver->phone ?? 'N/A',
+                        'driver_motorcycle' => [
+                            'brand' => $ride->driver->motorcycle_brand ?? 'N/A',
+                            'model' => $ride->driver->motorcycle_model ?? 'N/A',
+                            'color' => $ride->driver->motorcycle_color ?? 'N/A',
+                            'license_plate' => $ride->driver->license_plate ?? 'N/A',
+                            'year' => $ride->driver->motorcycle_year ?? 'N/A',
+                        ],
                         'pickup_location' => $ride->pickup_location,
                         'dropoff_location' => $ride->dropoff_location,
                         'pickup_latitude' => $ride->pickup_latitude,
@@ -150,13 +185,8 @@ class RideController extends Controller
                         'destination_latitude' => $ride->destination_latitude,
                         'destination_longitude' => $ride->destination_longitude,
                         'status' => $ride->status,
-                        'driver_location' => $ride->driverLocation ? [
-                            'latitude' => $ride->driverLocation->latitude,
-                            'longitude' => $ride->driverLocation->longitude,
-                            'speed' => $ride->driverLocation->speed,
-                            'last_updated' => $ride->driverLocation->last_updated
-                        ] : null,
-                        'created_at' => $ride->created_at
+                        'created_at' => $ride->created_at,
+                        'updated_at' => $ride->updated_at
                     ];
                 });
 
@@ -323,6 +353,10 @@ $data = $response->json();
                             'id' => $ride->id,
                             'pickup_location' => $ride->pickup_location,
                             'dropoff_location' => $ride->dropoff_location,
+                            'pickup_latitude' => $ride->pickup_latitude,
+                            'pickup_longitude' => $ride->pickup_longitude,
+                            'destination_latitude' => $ride->destination_latitude,
+                            'destination_longitude' => $ride->destination_longitude,
                             'customer_name' => $ride->user->name,
                             'customer_phone' => $ride->user->phone,
                             'vehicle_type' => $ride->vehicle_type,
@@ -373,6 +407,10 @@ $data = $response->json();
                             'id' => $ride->id,
                             'pickup_location' => $ride->pickup_location,
                             'dropoff_location' => $ride->dropoff_location,
+                            'pickup_latitude' => $ride->pickup_latitude,
+                            'pickup_longitude' => $ride->pickup_longitude,
+                            'destination_latitude' => $ride->destination_latitude,
+                            'destination_longitude' => $ride->destination_longitude,
                             'customer_name' => $ride->user->name,
                             'customer_phone' => $ride->user->phone,
                             'vehicle_type' => $ride->vehicle_type,
@@ -403,6 +441,10 @@ $data = $response->json();
                     'id' => $ride->id,
                     'pickup_location' => $ride->pickup_location,
                     'dropoff_location' => $ride->dropoff_location,
+                    'pickup_latitude' => $ride->pickup_latitude,
+                    'pickup_longitude' => $ride->pickup_longitude,
+                    'destination_latitude' => $ride->destination_latitude,
+                    'destination_longitude' => $ride->destination_longitude,
                     'customer_name' => $ride->user->name,
                     'customer_phone' => $ride->user->phone,
                     'vehicle_type' => $ride->vehicle_type,
@@ -508,6 +550,7 @@ $data = $response->json();
         $ride = Ride::where('id', $request->ride_id)
             ->where('status', 'pending')
             ->whereNull('driver_id')
+            ->with('customer') // Load customer relationship
             ->first();
 
         if (!$ride) {
@@ -517,33 +560,49 @@ $data = $response->json();
         $ride->status = 'rejected';
         $ride->save();
 
+        // Note: Notification will be handled by client-side polling (same as ride acceptance)
+        \Log::info("Ride rejected - Customer will be notified via polling - Customer ID: {$ride->customer_id}, Ride ID: {$ride->id}");
+
         return response()->json(['message' => 'Ride rejected successfully']);
     }
 
     // Get rides assigned to the authenticated driver (only active rides)
     public function getDriverRides(Request $request)
     {
-        $driverId = Auth::id();
-        $rides = Ride::where('driver_id', $driverId)
-            ->whereIn('status', ['accepted', 'in_progress']) // Only active rides, exclude completed/cancelled
-            ->with('user:id,name,phone') // Include customer info
-            ->orderBy('created_at', 'desc')
-            ->get()
-            ->map(function ($ride) {
-                return [
-                    'id' => $ride->id,
-                    'pickup_location' => $ride->pickup_location,
-                    'dropoff_location' => $ride->dropoff_location,
-                    'customer_name' => $ride->user->name,
-                    'customer_phone' => $ride->user->phone,
-                    'status' => $ride->status,
-                    'vehicle_type' => $ride->vehicle_type,
-                    'payment_method' => $ride->payment_method,
-                    'scheduled_at' => $ride->scheduled_at,
-                    'created_at' => $ride->created_at,
-                ];
-            });
-        return response()->json(['rides' => $rides]);
+        try {
+            $driverId = Auth::id();
+            
+            // Optimized query with proper indexing and limit
+            $rides = Ride::where('driver_id', $driverId)
+                ->whereIn('status', ['accepted', 'in_progress']) // Only active rides
+                ->with(['user:id,name,phone']) // Eager load only needed customer fields
+                ->orderBy('created_at', 'desc')
+                ->limit(10) // Limit results for better performance
+                ->get()
+                ->map(function ($ride) {
+                    return [
+                        'id' => $ride->id,
+                        'pickup_location' => $ride->pickup_location,
+                        'dropoff_location' => $ride->dropoff_location,
+                        'customer_name' => $ride->user->name ?? 'Unknown',
+                        'customer_phone' => $ride->user->phone ?? 'N/A',
+                        'status' => $ride->status,
+                        'vehicle_type' => $ride->vehicle_type,
+                        'payment_method' => $ride->payment_method,
+                        'scheduled_at' => $ride->scheduled_at,
+                        'created_at' => $ride->created_at,
+                    ];
+                });
+                
+            return response()->json(['rides' => $rides]);
+            
+        } catch (\Exception $e) {
+            \Log::error('Error getting driver rides: ' . $e->getMessage());
+            return response()->json([
+                'error' => 'Failed to load rides',
+                'message' => $e->getMessage()
+            ], 500);
+        }
     }
 
     // Get ride history for the driver (including completed and cancelled rides)
@@ -584,6 +643,7 @@ $data = $response->json();
         try {
             $ride = Ride::where('id', $request->ride_id)
                 ->where('driver_id', Auth::id())
+                ->with('customer') // Load customer relationship
                 ->first();
 
             if (!$ride) {
@@ -626,10 +686,27 @@ $data = $response->json();
 
             $oldStatus = $ride->status;
             $ride->status = $request->status;
+            
+            // Set completion timestamp when ride is completed
+            if ($request->status === 'completed') {
+                $ride->completed_at = now();
+            }
+            
             $ride->save();
 
             // Log the status change for debugging
             \Log::info("Ride status updated - ID: {$ride->id}, Driver: " . Auth::id() . ", From: $oldStatus, To: {$request->status}");
+
+            // Customer notification hook: push a lightweight event for completion/cancellation
+            try {
+                if ($request->status === 'completed') {
+                    \Log::info("Notify customer {$ride->customer_id}: ride {$ride->id} completed");
+                } elseif ($request->status === 'cancelled') {
+                    \Log::info("Notify customer {$ride->customer_id}: ride {$ride->id} cancelled");
+                }
+            } catch (\Exception $notifyEx) {
+                \Log::warning('Notification hook failed: ' . $notifyEx->getMessage());
+            }
 
             return response()->json([
                 'message' => 'Ride status updated from ' . $oldStatus . ' to ' . $request->status,
@@ -641,6 +718,36 @@ $data = $response->json();
             return response()->json([
                 'message' => 'Error updating ride status: ' . $e->getMessage()
             ], 500);
+        }
+    }
+
+    // Minimal ride details endpoint for client polling
+    public function getRideById($id)
+    {
+        try {
+            $ride = Ride::with(['user:id,name,phone'])
+                ->where('id', $id)
+                ->first();
+
+            if (!$ride) {
+                return response()->json(['message' => 'Ride not found'], 404);
+            }
+
+            return response()->json([
+                'id' => $ride->id,
+                'status' => $ride->status,
+                'customer_name' => optional($ride->user)->name,
+                'customer_phone' => optional($ride->user)->phone,
+                'pickup_location' => $ride->pickup_location,
+                'dropoff_location' => $ride->dropoff_location,
+                'scheduled_at' => $ride->scheduled_at,
+                'completed_at' => $ride->completed_at,
+                'payment_method' => $ride->payment_method ?? 'cash',
+                'payment_status' => $ride->payment_status ?? null,
+            ]);
+        } catch (\Exception $e) {
+            \Log::error('getRideById error: ' . $e->getMessage());
+            return response()->json(['message' => 'Server error'], 500);
         }
     }
 
@@ -751,4 +858,5 @@ $data = $response->json();
             'can_accept_rides' => $conflictingRide === null
         ]);
     }
+
 }

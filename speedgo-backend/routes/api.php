@@ -6,6 +6,9 @@ use App\Http\Controllers\Api\AuthController;
 use App\Http\Controllers\Api\RideController;
 use App\Http\Controllers\Api\CustomerController;
 use App\Http\Controllers\Api\GpsTrackingController;
+use App\Http\Controllers\Api\ChatController;
+use App\Http\Controllers\Api\NotificationController;
+use App\Http\Controllers\Api\NotificationV1Controller;
 
 /*
 |--------------------------------------------------------------------------
@@ -17,80 +20,18 @@ use App\Http\Controllers\Api\GpsTrackingController;
 | be assigned to the "api" middleware group. Make something great!
 |
 */
-
-Route::middleware('auth:sanctum')->get('/user', function (Request $request) {
-    return $request->user();
-});
-
-// Test route for debugging
-Route::middleware('auth:sanctum')->get('/test-auth', function (Request $request) {
-    return response()->json([
-        'message' => 'Authentication successful',
-        'user' => $request->user(),
-    ]);
-});
-
-// Test route without authentication
+// Basic API health check
 Route::get('/test', function () {
     return response()->json([
-        'message' => 'API is working',
+        'message' => 'SpeedGo API is working',
         'timestamp' => now(),
+        'version' => '1.0.0',
     ]);
 });
 
-// Test emergency contacts table
-Route::get('/test-emergency-contacts', function () {
-    try {
-        $contacts = \App\Models\emergency_contacts::all();
-        return response()->json([
-            'message' => 'Emergency contacts table accessible',
-            'count' => $contacts->count(),
-            'contacts' => $contacts,
-        ]);
-    } catch (\Exception $e) {
-        return response()->json([
-            'message' => 'Error accessing emergency contacts table',
-            'error' => $e->getMessage(),
-        ], 500);
-    }
-});
-
-// Test PUT and DELETE methods
-Route::put('/test-put', function (Request $request) {
-    return response()->json([
-        'message' => 'PUT method working',
-        'data' => $request->all(),
-        'method' => $request->method(),
-        'url' => $request->url(),
-    ]);
-});
-
-Route::delete('/test-delete', function (Request $request) {
-    return response()->json([
-        'message' => 'DELETE method working',
-        'method' => $request->method(),
-        'url' => $request->url(),
-    ]);
-});
-
-// Test emergency contacts without authentication
-Route::put('/test-emergency-update/{id}', function (Request $request, $id) {
-    return response()->json([
-        'message' => 'Emergency update test working',
-        'id' => $id,
-        'id_type' => gettype($id),
-        'data' => $request->all(),
-        'method' => $request->method(),
-    ]);
-});
-
-Route::delete('/test-emergency-delete/{id}', function (Request $request, $id) {
-    return response()->json([
-        'message' => 'Emergency delete test working',
-        'id' => $id,
-        'id_type' => gettype($id),
-        'method' => $request->method(),
-    ]);
+// User info route
+Route::middleware('auth:sanctum')->get('/user', function (Request $request) {
+    return $request->user();
 });
 
 // Auth routes
@@ -105,8 +46,49 @@ Route::prefix('auth')->group(function () {
     Route::post('/logout', [AuthController::class, 'logout']);
 });
 
-// Protected routes
+// Protected routes (require authentication)
 Route::middleware('auth:sanctum')->group(function () {
+    
+    // Customer routes
+    Route::prefix('customer')->group(function () {
+        Route::get('/', [CustomerController::class, 'getProfile']);
+        Route::put('/update', [CustomerController::class, 'updateProfile']);
+        Route::get('/active-rides', [RideController::class, 'getActiveRides']);
+    });
+    
+    // Driver routes
+    Route::prefix('driver')->group(function () {
+        Route::get('/rides', [RideController::class, 'getDriverRides']);
+        Route::get('/ride-history', [RideController::class, 'getDriverRideHistory']);
+        Route::get('/ride-requests', [RideController::class, 'getRideRequests']);
+        Route::post('/accept-ride', [RideController::class, 'acceptRide']);
+        Route::post('/reject-ride', [RideController::class, 'rejectRide']);
+        Route::post('/update-location', [RideController::class, 'updateDriverLocation']);
+    });
+    
+    // Ride management routes
+    Route::prefix('ride')->group(function () {
+        Route::post('/', [RideController::class, 'store']);
+        Route::post('/book', [RideController::class, 'bookRide']);
+        Route::post('/cancel', [RideController::class, 'cancelRide']);
+        Route::post('/estimate-fare', [RideController::class, 'estimateFare']);
+        Route::post('/update-status', [RideController::class, 'updateRideStatus']);
+    });
+    
+    // Ride history and stats
+    Route::get('/rides', [CustomerController::class, 'getRideHistory']);
+    // Ride details (used by apps to poll status of a specific ride)
+    Route::get('/rides/{id}', [RideController::class, 'getRideById']);
+    Route::get('/ride-stats', [CustomerController::class, 'getRideStats']);
+    
+    // Emergency contacts
+    Route::prefix('emergency-contacts')->group(function () {
+        Route::get('/', [CustomerController::class, 'getEmergencyContacts']);
+        Route::post('/', [CustomerController::class, 'addEmergencyContact']);
+        Route::put('/{id}', [CustomerController::class, 'updateEmergencyContact']);
+        Route::delete('/{id}', [CustomerController::class, 'deleteEmergencyContact']);
+    });
+    
     // GPS Tracking routes
     Route::prefix('gps')->group(function () {
         Route::post('/update-location', [GpsTrackingController::class, 'updateDriverLocation']);
@@ -114,31 +96,32 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::get('/ride-eta/{rideId}', [GpsTrackingController::class, 'getRideETA']);
         Route::get('/nearby-drivers', [GpsTrackingController::class, 'getNearbyDrivers']);
     });
-               // Customer routes
-           Route::get('/customer', [CustomerController::class, 'getProfile']);
-           Route::get('/customer/active-rides', [RideController::class, 'getActiveRides']);
-    Route::put('/customer/update', [CustomerController::class, 'updateProfile']);
-    Route::get('/rides', [CustomerController::class, 'getRideHistory']);
-    Route::get('/ride-stats', [CustomerController::class, 'getRideStats']);
     
-    // Emergency contacts
-    Route::get('/emergency-contacts', [CustomerController::class, 'getEmergencyContacts']);
-    Route::post('/emergency-contacts', [CustomerController::class, 'addEmergencyContact']);
-    Route::put('/emergency-contacts/{id}', [CustomerController::class, 'updateEmergencyContact']);
-    Route::delete('/emergency-contacts/{id}', [CustomerController::class, 'deleteEmergencyContact']);
+    // Chat routes
+    Route::prefix('chat')->group(function () {
+        Route::get('/messages/{rideId}', [ChatController::class, 'getMessages']);
+        Route::post('/send', [ChatController::class, 'sendMessage']);
+        Route::post('/mark-read/{rideId}', [ChatController::class, 'markAsRead']);
+        Route::get('/unread-count/{rideId}/{userId}', [ChatController::class, 'getUnreadCount']);
+        Route::delete('/clear-all', [ChatController::class, 'clearAllMessages']);
+    });
 
-    // Driver routes
-    Route::get('/driver/rides', [RideController::class, 'getDriverRides']);
-    Route::get('/driver/ride-history', [RideController::class, 'getDriverRideHistory']);
-    Route::get('/driver/ride-requests', [RideController::class, 'getRideRequests']);
-    
-    // Ride routes
-    Route::post('/ride/update-status', [RideController::class, 'updateRideStatus']);
-    Route::post('/ride', [RideController::class, 'store']);
-    Route::post('/ride/book', [RideController::class, 'bookRide']);
-    Route::post('/ride/cancel', [RideController::class, 'cancelRide']);
-    Route::post('/ride/estimate-fare', [RideController::class, 'estimateFare']);
-    Route::post('/driver/accept-ride', [RideController::class, 'acceptRide']);
-    Route::post('/driver/reject-ride', [RideController::class, 'rejectRide']);
-    Route::post('/driver/update-location', [RideController::class, 'updateDriverLocation']);
+    // Notification routes
+    Route::prefix('notifications')->group(function () {
+        Route::post('/send', [NotificationController::class, 'sendNotification']);
+        Route::post('/send-bulk', [NotificationController::class, 'sendBulkNotification']);
+        Route::post('/send-chat', [NotificationController::class, 'sendChatNotification']);
+        Route::post('/send-ride-accepted', [NotificationController::class, 'sendRideAcceptedNotification']);
+        Route::post('/send-ride-status', [NotificationController::class, 'sendRideStatusNotification']);
+        Route::get('/settings', [NotificationController::class, 'getNotificationSettings']);
+        Route::put('/settings', [NotificationController::class, 'updateNotificationSettings']);
+
+        // HTTP v1 direct test endpoint (uses service account)
+        Route::post('/v1/send-to-token', [NotificationV1Controller::class, 'sendToToken']);
+    });
+
+    // FCM Token management
+    Route::post('/user/update-fcm-token', [NotificationController::class, 'updateCustomerFcmToken']);
+    Route::post('/driver/update-fcm-token', [NotificationController::class, 'updateDriverFcmToken']);
 });
+

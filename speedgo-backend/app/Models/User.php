@@ -27,6 +27,17 @@ class User extends Authenticatable
     'otp',
     'latitude',
     'longitude',
+    'fcm_token',
+    'device_type',
+    'push_notifications',
+    'chat_notifications',
+    'ride_notifications',
+    'marketing_notifications',
+    'motorcycle_brand',
+    'motorcycle_model',
+    'motorcycle_color',
+    'license_plate',
+    'motorcycle_year',
 ];
 
 
