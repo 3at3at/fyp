@@ -4,16 +4,14 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../models/driver_location.dart';
 import '../models/ride_tracking.dart';
 import '../models/active_ride.dart';
+import '../../../config/api_constants.dart';
 
 class GpsTrackingService {
-  static const String baseUrl =
-      'http://192.168.10.60:8000/api'; // Your server IP
-  // static const String baseUrl = 'http://10.0.2.2:8000/api'; // For Android emulator
-  // static const String baseUrl = 'http://localhost:8000/api'; // For iOS simulator
+  static const String baseUrl = ApiConstants.baseUrl;
 
   Future<String?> _getToken() async {
     final prefs = await SharedPreferences.getInstance();
-    return prefs.getString('token');
+    return prefs.getString('auth_token');
   }
 
   Future<DriverLocation?> getDriverLocation(int driverId) async {
@@ -21,13 +19,15 @@ class GpsTrackingService {
       final token = await _getToken();
       if (token == null) throw Exception('No authentication token');
 
-      final response = await http.get(
-        Uri.parse('$baseUrl/gps/driver-location/$driverId'),
-        headers: {
-          'Authorization': 'Bearer $token',
-          'Content-Type': 'application/json',
-        },
-      );
+      final response = await http
+          .get(
+            Uri.parse('$baseUrl/gps/driver-location/$driverId'),
+            headers: {
+              'Authorization': 'Bearer $token',
+              'Content-Type': 'application/json',
+            },
+          )
+          .timeout(const Duration(seconds: 30));
 
       if (response.statusCode == 200) {
         final data = json.decode(response.body);
@@ -47,13 +47,15 @@ class GpsTrackingService {
       final token = await _getToken();
       if (token == null) throw Exception('No authentication token');
 
-      final response = await http.get(
-        Uri.parse('$baseUrl/gps/ride-eta/$rideId'),
-        headers: {
-          'Authorization': 'Bearer $token',
-          'Content-Type': 'application/json',
-        },
-      );
+      final response = await http
+          .get(
+            Uri.parse('$baseUrl/gps/ride-eta/$rideId'),
+            headers: {
+              'Authorization': 'Bearer $token',
+              'Content-Type': 'application/json',
+            },
+          )
+          .timeout(const Duration(seconds: 30));
 
       if (response.statusCode == 200) {
         final data = json.decode(response.body);
@@ -77,15 +79,17 @@ class GpsTrackingService {
       final token = await _getToken();
       if (token == null) throw Exception('No authentication token');
 
-      final response = await http.get(
-        Uri.parse(
-          '$baseUrl/gps/nearby-drivers?latitude=$latitude&longitude=$longitude&radius_km=$radiusKm',
-        ),
-        headers: {
-          'Authorization': 'Bearer $token',
-          'Content-Type': 'application/json',
-        },
-      );
+      final response = await http
+          .get(
+            Uri.parse(
+              '$baseUrl/gps/nearby-drivers?latitude=$latitude&longitude=$longitude&radius_km=$radiusKm',
+            ),
+            headers: {
+              'Authorization': 'Bearer $token',
+              'Content-Type': 'application/json',
+            },
+          )
+          .timeout(const Duration(seconds: 30));
 
       if (response.statusCode == 200) {
         final data = json.decode(response.body);
@@ -120,13 +124,15 @@ class GpsTrackingService {
       final token = await _getToken();
       if (token == null) throw Exception('No authentication token');
 
-      final response = await http.get(
-        Uri.parse('$baseUrl/customer/active-rides'),
-        headers: {
-          'Authorization': 'Bearer $token',
-          'Content-Type': 'application/json',
-        },
-      );
+      final response = await http
+          .get(
+            Uri.parse('$baseUrl/customer/active-rides'),
+            headers: {
+              'Authorization': 'Bearer $token',
+              'Content-Type': 'application/json',
+            },
+          )
+          .timeout(const Duration(seconds: 30));
 
       if (response.statusCode == 200) {
         final data = json.decode(response.body);

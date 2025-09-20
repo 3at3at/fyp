@@ -1,7 +1,10 @@
 import 'package:flutter/material.dart';
+import 'dart:async';
 import 'dart:convert';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
+import '../../../services/geocoding_service.dart';
+import '../../../config/api_constants.dart';
 
 class RideRequestsScreen extends StatefulWidget {
   const RideRequestsScreen({super.key});
@@ -18,43 +21,197 @@ class _RideRequestsScreenState extends State<RideRequestsScreen> {
   String? _scheduledRideTime;
   bool _canAcceptRides = true;
   bool _loading = true;
+  Timer? _pollingTimer;
+  List<Map<String, dynamic>> _previousRideRequests = [];
+  bool _isCheckingRideRequests = false;
+
+  // Cache for geocoding results to avoid network calls in build()
+  Map<String, String> _geocodingCache = {};
 
   @override
   void initState() {
     super.initState();
     fetchRideRequests();
+    _startPolling();
   }
 
-  Future<void> fetchRideRequests() async {
-    setState(() {
-      _loading = true;
-    });
+  // Pre-load geocoding results to avoid network calls in build()
+  Future<void> _preloadGeocodingResults(
+    List<Map<String, dynamic>> rides,
+  ) async {
+    for (final ride in rides) {
+      final pickupLat = ride['pickup_latitude'];
+      final pickupLng = ride['pickup_longitude'];
+      final dropoffLat = ride['dropoff_latitude'];
+      final dropoffLng = ride['dropoff_longitude'];
 
+      // Cache pickup location
+      if (pickupLat != null && pickupLng != null) {
+        final pickupKey = '${pickupLat}_${pickupLng}';
+        if (!_geocodingCache.containsKey(pickupKey)) {
+          try {
+            final address = await GeocodingService.getAddressFromCoordinates(
+              pickupLat is String
+                  ? double.parse(pickupLat)
+                  : pickupLat.toDouble(),
+              pickupLng is String
+                  ? double.parse(pickupLng)
+                  : pickupLng.toDouble(),
+            );
+            _geocodingCache[pickupKey] = address;
+          } catch (e) {
+            _geocodingCache[pickupKey] = ride['pickup_location'] ?? 'Unknown';
+          }
+        }
+      }
+
+      // Cache dropoff location
+      if (dropoffLat != null && dropoffLng != null) {
+        final dropoffKey = '${dropoffLat}_${dropoffLng}';
+        if (!_geocodingCache.containsKey(dropoffKey)) {
+          try {
+            final address = await GeocodingService.getAddressFromCoordinates(
+              dropoffLat is String
+                  ? double.parse(dropoffLat)
+                  : dropoffLat.toDouble(),
+              dropoffLng is String
+                  ? double.parse(dropoffLng)
+                  : dropoffLng.toDouble(),
+            );
+            _geocodingCache[dropoffKey] = address;
+          } catch (e) {
+            _geocodingCache[dropoffKey] = ride['dropoff_location'] ?? 'Unknown';
+          }
+        }
+      }
+    }
+  }
+
+  // Get cached location or return original location
+  String _getCachedLocation(String originalLocation, dynamic lat, dynamic lng) {
+    if (lat != null && lng != null) {
+      final key = '${lat}_${lng}';
+      return _geocodingCache[key] ?? originalLocation;
+    }
+    return originalLocation;
+  }
+
+  @override
+  void dispose() {
+    _pollingTimer?.cancel();
+    super.dispose();
+  }
+
+  void _startPolling() {
+    // OPTIMIZATION: Reduced aggressive polling from 2s to 10s for better performance
+    _pollingTimer = Timer.periodic(const Duration(seconds: 10), (timer) {
+      if (mounted && !_isCheckingRideRequests) {
+        _checkForRideRequestChanges();
+      }
+    });
+  }
+
+  Future<void> _checkForRideRequestChanges() async {
+    if (_isCheckingRideRequests) return;
+    _isCheckingRideRequests = true;
     try {
       final prefs = await SharedPreferences.getInstance();
-      final token = prefs.getString('token');
+      final token = prefs.getString('auth_token');
+
+      if (token == null) return;
 
       // Get current phone time
       final now = DateTime.now();
       final currentTime = now.toIso8601String();
       final timezoneOffset = now.timeZoneOffset.inHours;
 
-      final response = await http.get(
-        Uri.parse(
-          'http://192.168.10.60:8000/api/driver/ride-requests?current_time=$currentTime&timezone_offset=$timezoneOffset',
-        ),
-        headers: {
-          'Authorization': 'Bearer $token',
-          'Accept': 'application/json',
-        },
-      );
+      final response = await http
+          .get(
+            Uri.parse(
+              '${ApiConstants.driverRideRequestsUrl}?current_time=$currentTime&timezone_offset=$timezoneOffset',
+            ),
+            headers: {
+              'Authorization': 'Bearer $token',
+              'Accept': 'application/json',
+            },
+          )
+          .timeout(const Duration(seconds: 12));
 
       if (response.statusCode == 200) {
         final data = jsonDecode(response.body);
-        setState(() {
-          _rideRequests = List<Map<String, dynamic>>.from(
-            data['ride_requests'] ?? [],
+        final currentRideRequests = List<Map<String, dynamic>>.from(
+          data['ride_requests'] ?? [],
+        );
+
+        // Check for cancelled ride requests (requests that were in previous list but not in current)
+        for (final previousRequest in _previousRideRequests) {
+          final rideId = previousRequest['id'].toString();
+          final isStillActive = currentRideRequests.any(
+            (request) => request['id'].toString() == rideId,
           );
+
+          if (!isStillActive) {
+            print('🚫 Ride request $rideId was cancelled by customer');
+          }
+        }
+
+        // Update the ride requests list and previous requests
+        if (!mounted) return;
+        setState(() {
+          _rideRequests = currentRideRequests;
+          _hasActiveRide = data['has_active_ride'] ?? false;
+          _hasScheduledRide = data['has_scheduled_ride'] ?? false;
+          _scheduledRideTime = data['scheduled_ride_time'];
+          _canAcceptRides = data['can_accept_rides'] ?? true;
+          _message = data['message'] ?? 'No ride requests available';
+        });
+
+        _previousRideRequests = currentRideRequests;
+      }
+    } catch (e) {
+      print('Error checking for ride request changes: $e');
+    } finally {
+      _isCheckingRideRequests = false;
+    }
+  }
+
+  Future<void> fetchRideRequests() async {
+    if (mounted) {
+      setState(() {
+        _loading = true;
+      });
+    }
+
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final token = prefs.getString('auth_token');
+
+      // Get current phone time
+      final now = DateTime.now();
+      final currentTime = now.toIso8601String();
+      final timezoneOffset = now.timeZoneOffset.inHours;
+
+      final response = await http
+          .get(
+            Uri.parse(
+              '${ApiConstants.driverRideRequestsUrl}?current_time=$currentTime&timezone_offset=$timezoneOffset',
+            ),
+            headers: {
+              'Authorization': 'Bearer $token',
+              'Accept': 'application/json',
+            },
+          )
+          .timeout(const Duration(seconds: 12));
+
+      if (response.statusCode == 200) {
+        final data = jsonDecode(response.body);
+        final rideRequests = List<Map<String, dynamic>>.from(
+          data['ride_requests'] ?? [],
+        );
+
+        if (!mounted) return;
+        setState(() {
+          _rideRequests = rideRequests;
           _hasActiveRide = data['has_active_ride'] ?? false;
           _hasScheduledRide = data['has_scheduled_ride'] ?? false;
           _scheduledRideTime = data['scheduled_ride_time'];
@@ -62,8 +219,15 @@ class _RideRequestsScreenState extends State<RideRequestsScreen> {
           _message = data['message'] ?? 'No ride requests available';
           _loading = false;
         });
+
+        // Pre-load geocoding results to avoid network calls in build()
+        _preloadGeocodingResults(rideRequests);
+
+        // Initialize previous ride requests for polling
+        _previousRideRequests = rideRequests;
       } else if (response.statusCode == 403) {
         final data = jsonDecode(response.body);
+        if (!mounted) return;
         setState(() {
           _hasActiveRide = data['has_active_ride'] ?? false;
           _hasScheduledRide = data['has_scheduled_ride'] ?? false;
@@ -73,12 +237,14 @@ class _RideRequestsScreenState extends State<RideRequestsScreen> {
           _loading = false;
         });
       } else {
+        if (!mounted) return;
         setState(() {
           _message = 'Failed to load ride requests';
           _loading = false;
         });
       }
     } catch (e) {
+      if (!mounted) return;
       setState(() {
         _message = 'Error: $e';
         _loading = false;
@@ -118,11 +284,7 @@ class _RideRequestsScreenState extends State<RideRequestsScreen> {
       actions: [
         IconButton(
           onPressed: fetchRideRequests,
-          icon: const Icon(
-            Icons.refresh,
-            color: Color(0xFF3498DB),
-            size: 20,
-          ),
+          icon: const Icon(Icons.refresh, color: Color(0xFF3498DB), size: 20),
         ),
         const SizedBox(width: 8),
       ],
@@ -140,10 +302,7 @@ class _RideRequestsScreenState extends State<RideRequestsScreen> {
           SizedBox(height: 16),
           Text(
             'Loading ride requests...',
-            style: TextStyle(
-              color: Color(0xFF7F8C8D),
-              fontSize: 16,
-            ),
+            style: TextStyle(color: Color(0xFF7F8C8D), fontSize: 16),
           ),
         ],
       ),
@@ -215,10 +374,7 @@ class _RideRequestsScreenState extends State<RideRequestsScreen> {
             const SizedBox(height: 8),
             Text(
               'Complete your current ride first\nto accept new requests.',
-              style: TextStyle(
-                color: const Color(0xFF7F8C8D),
-                fontSize: 14,
-              ),
+              style: TextStyle(color: const Color(0xFF7F8C8D), fontSize: 14),
               textAlign: TextAlign.center,
             ),
             const SizedBox(height: 24),
@@ -279,10 +435,7 @@ class _RideRequestsScreenState extends State<RideRequestsScreen> {
             const SizedBox(height: 8),
             Text(
               'You have a scheduled ride at $_scheduledRideTime.\nYou cannot accept new rides within 1 hour.',
-              style: TextStyle(
-                color: const Color(0xFF7F8C8D),
-                fontSize: 14,
-              ),
+              style: TextStyle(color: const Color(0xFF7F8C8D), fontSize: 14),
               textAlign: TextAlign.center,
             ),
             const SizedBox(height: 24),
@@ -306,9 +459,7 @@ class _RideRequestsScreenState extends State<RideRequestsScreen> {
       decoration: BoxDecoration(
         color: const Color(0xFFE67E22).withOpacity(0.05),
         borderRadius: BorderRadius.circular(12),
-        border: Border.all(
-          color: const Color(0xFFE67E22).withOpacity(0.2),
-        ),
+        border: Border.all(color: const Color(0xFFE67E22).withOpacity(0.2)),
       ),
       child: Row(
         children: [
@@ -396,6 +547,12 @@ class _RideRequestsScreenState extends State<RideRequestsScreen> {
       itemBuilder: (context, index) {
         final ride = _rideRequests[index];
         final isScheduled = ride['scheduled_at'] != null;
+
+        // Extract coordinates for address cleanup
+        final pickupLat = ride['pickup_latitude'];
+        final pickupLng = ride['pickup_longitude'];
+        final dropoffLat = ride['destination_latitude'];
+        final dropoffLng = ride['destination_longitude'];
 
         return Container(
           margin: const EdgeInsets.only(bottom: 16),
@@ -486,14 +643,22 @@ class _RideRequestsScreenState extends State<RideRequestsScreen> {
                 _buildLocationRow(
                   icon: Icons.location_on,
                   label: 'Pickup',
-                  location: ride['pickup_location'],
+                  location: _getCachedLocation(
+                    ride['pickup_location'] ?? 'Unknown',
+                    pickupLat,
+                    pickupLng,
+                  ),
                   color: const Color(0xFF27AE60),
                 ),
                 const SizedBox(height: 8),
                 _buildLocationRow(
                   icon: Icons.location_off,
                   label: 'Dropoff',
-                  location: ride['dropoff_location'],
+                  location: _getCachedLocation(
+                    ride['dropoff_location'] ?? 'Unknown',
+                    dropoffLat,
+                    dropoffLng,
+                  ),
                   color: const Color(0xFFE74C3C),
                 ),
                 if (isScheduled) ...[
@@ -655,7 +820,7 @@ class _RideRequestsScreenState extends State<RideRequestsScreen> {
   Future<void> _acceptRide(dynamic rideId) async {
     try {
       final prefs = await SharedPreferences.getInstance();
-      final token = prefs.getString('token');
+      final token = prefs.getString('auth_token');
 
       // Get current phone time
       final now = DateTime.now();
@@ -666,7 +831,7 @@ class _RideRequestsScreenState extends State<RideRequestsScreen> {
       final rideIdString = rideId.toString();
 
       final response = await http.post(
-        Uri.parse('http://192.168.10.60:8000/api/driver/accept-ride'),
+        Uri.parse('${ApiConstants.baseUrl}/driver/accept-ride'),
         headers: {
           'Authorization': 'Bearer $token',
           'Accept': 'application/json',
@@ -741,13 +906,13 @@ class _RideRequestsScreenState extends State<RideRequestsScreen> {
   Future<void> _rejectRide(dynamic rideId) async {
     try {
       final prefs = await SharedPreferences.getInstance();
-      final token = prefs.getString('token');
+      final token = prefs.getString('auth_token');
 
       // Convert rideId to string for API call
       final rideIdString = rideId.toString();
 
       final response = await http.post(
-        Uri.parse('http://192.168.10.60:8000/api/driver/reject-ride'),
+        Uri.parse('${ApiConstants.baseUrl}/driver/reject-ride'),
         headers: {
           'Authorization': 'Bearer $token',
           'Accept': 'application/json',

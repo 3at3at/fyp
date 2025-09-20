@@ -9,6 +9,9 @@ use Illuminate\Support\Facades\Validator;
 use App\Models\Customer;
 use App\Models\Ride;
 use App\Models\emergency_contacts;
+use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Str;
+use Illuminate\Support\Facades\File;
 
 class CustomerController extends Controller
 {
@@ -19,11 +22,21 @@ class CustomerController extends Controller
     {
         $customer = Auth::user();
         
+        $avatarUrl = null;
+        if (!empty($customer->avatar)) {
+            if (Str::startsWith($customer->avatar, ['http://','https://'])) {
+                $avatarUrl = $customer->avatar;
+            } else {
+                $avatarUrl = url('api/avatars/'.basename($customer->avatar));
+            }
+        }
+
         return response()->json([
             'id' => $customer->id,
             'name' => $customer->name,
             'email' => $customer->email,
             'phone' => $customer->phone,
+            'avatar' => $avatarUrl,
             'created_at' => $customer->created_at,
         ]);
     }
@@ -54,6 +67,15 @@ class CustomerController extends Controller
         
         $customer->save();
 
+        $avatarUrl = null;
+        if (!empty($customer->avatar)) {
+            if (Str::startsWith($customer->avatar, ['http://','https://'])) {
+                $avatarUrl = $customer->avatar;
+            } else {
+                $avatarUrl = url('api/avatars/'.basename($customer->avatar));
+            }
+        }
+
         return response()->json([
             'message' => 'Profile updated successfully',
             'customer' => [
@@ -61,7 +83,58 @@ class CustomerController extends Controller
                 'name' => $customer->name,
                 'email' => $customer->email,
                 'phone' => $customer->phone,
+                'avatar' => $avatarUrl,
             ]
+        ]);
+    }
+
+    /**
+     * Upload and set avatar for authenticated customer
+     */
+    public function uploadAvatar(Request $request)
+    {
+        $request->validate([
+            'avatar' => 'required|image|mimes:jpg,jpeg,png|max:5120',
+        ]);
+
+        $user = Auth::user();
+
+        // Ensure public/avatars exists
+        $publicAvatars = public_path('avatars');
+        if (!File::exists($publicAvatars)) {
+            File::makeDirectory($publicAvatars, 0755, true);
+        }
+
+        $file = $request->file('avatar');
+        $ext = $file->getClientOriginalExtension();
+        $filename = Str::random(40).'.'.$ext;
+        $file->move($publicAvatars, $filename);
+
+        // Save relative path under public folder
+        $relativePath = 'avatars/'.$filename;
+        $user->avatar = $relativePath;
+        $user->save();
+
+        return response()->json([
+            'message' => 'Avatar updated successfully',
+            'avatar' => url('api/avatars/'.$filename),
+        ]);
+
+    }
+
+    /**
+     * Publicly serve avatar files from public/avatars
+     */
+    public function serveAvatar($filename)
+    {
+        $path = public_path('avatars'.DIRECTORY_SEPARATOR.basename($filename));
+        if (!File::exists($path)) {
+            return response()->json(['message' => 'Not found'], 404);
+        }
+        $mime = File::mimeType($path) ?: 'image/jpeg';
+        return response()->file($path, [
+            'Content-Type' => $mime,
+            'Cache-Control' => 'public, max-age=604800',
         ]);
     }
 
@@ -322,6 +395,63 @@ class CustomerController extends Controller
             \Log::error('Error deleting contact: ' . $e->getMessage());
             return response()->json([
                 'message' => 'Error deleting contact: ' . $e->getMessage()
+            ], 500);
+        }
+    }
+
+    /**
+     * Change password for the authenticated customer
+     */
+    public function changePassword(Request $request)
+    {
+        $validator = Validator::make($request->all(), [
+            'current_password' => 'required|string|min:6',
+            'new_password' => 'required|string|min:6|confirmed',
+        ]);
+
+        if ($validator->fails()) {
+            return response()->json([
+                'message' => 'Validation failed',
+                'errors' => $validator->errors(),
+            ], 422);
+        }
+
+        $user = Auth::user();
+
+        if (!Hash::check($request->current_password, $user->password)) {
+            return response()->json([
+                'message' => 'Current password is incorrect',
+            ], 401);
+        }
+
+        $user->password = Hash::make($request->new_password);
+        $user->save();
+
+        return response()->json([
+            'message' => 'Password changed successfully',
+        ]);
+    }
+
+    /**
+     * Delete the authenticated customer's account
+     */
+    public function deleteAccount(Request $request)
+    {
+        $user = Auth::user();
+        try {
+            // Revoke tokens
+            if (method_exists($user, 'tokens')) {
+                $user->tokens()->delete();
+            }
+            // Delete user account
+            $user->delete();
+            return response()->json([
+                'message' => 'Account deleted successfully'
+            ]);
+        } catch (\Exception $e) {
+            return response()->json([
+                'message' => 'Failed to delete account',
+                'error' => $e->getMessage()
             ], 500);
         }
     }

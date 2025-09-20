@@ -1,7 +1,14 @@
 import 'package:flutter/material.dart';
+import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:flutter_local_notifications/flutter_local_notifications.dart';
+import '../../chat/screens/driver_chat_screen.dart';
+import '../../notifications/services/notification_service.dart';
+import '../../../config/api_constants.dart';
+import '../../../services/api_client.dart';
 
 class MyRidesScreen extends StatefulWidget {
   const MyRidesScreen({super.key});
@@ -14,36 +21,155 @@ class _MyRidesScreenState extends State<MyRidesScreen> {
   List<Map<String, dynamic>> _rides = [];
   bool _loading = true;
   String _error = '';
+  final NotificationService _notificationService = NotificationService();
+  Timer? _pollingTimer;
+  Timer? _refreshTimer;
+  List<Map<String, dynamic>> _previousRides = [];
+  bool _isCheckingRides = false; // Prevent multiple simultaneous API calls
+  bool _isFetchingRides = false; // Prevent overlapping _fetchRides calls
+  bool _everLoaded = false; // Track if we ever loaded successfully
+
+  // Local notifications for ride updates
+  final FlutterLocalNotificationsPlugin _localNotifications =
+      FlutterLocalNotificationsPlugin();
 
   @override
   void initState() {
     super.initState();
+    _initializeLocalNotifications();
+    _loadCachedRides();
     _fetchRides();
+    _startPolling();
+    _refreshTimer = Timer.periodic(const Duration(seconds: 15), (_) {
+      if (mounted) {
+        _fetchRides();
+      }
+    });
   }
 
-  Future<void> _fetchRides() async {
-    setState(() {
-      _loading = true;
-      _error = '';
+  // Initialize local notifications for ride updates
+  Future<void> _initializeLocalNotifications() async {
+    const AndroidInitializationSettings initializationSettingsAndroid =
+        AndroidInitializationSettings('@mipmap/ic_launcher');
+
+    const DarwinInitializationSettings initializationSettingsIOS =
+        DarwinInitializationSettings(
+          requestAlertPermission: true,
+          requestBadgePermission: true,
+          requestSoundPermission: true,
+        );
+
+    const InitializationSettings initializationSettings =
+        InitializationSettings(
+          android: initializationSettingsAndroid,
+          iOS: initializationSettingsIOS,
+        );
+
+    await _localNotifications.initialize(
+      initializationSettings,
+      onDidReceiveNotificationResponse: (NotificationResponse response) {
+        print('Ride notification tapped: ${response.payload}');
+      },
+    );
+  }
+
+  // Show real notification for ride status change
+  Future<void> _showRideNotification(
+    String title,
+    String body,
+    String rideId,
+  ) async {
+    const AndroidNotificationDetails androidPlatformChannelSpecifics =
+        AndroidNotificationDetails(
+          'ride_updates',
+          'Ride Updates',
+          channelDescription: 'Notifications for ride status changes',
+          importance: Importance.high,
+          priority: Priority.high,
+          showWhen: true,
+          enableVibration: true,
+          playSound: true,
+        );
+
+    const DarwinNotificationDetails iOSPlatformChannelSpecifics =
+        DarwinNotificationDetails(
+          presentAlert: true,
+          presentBadge: true,
+          presentSound: true,
+        );
+
+    const NotificationDetails platformChannelSpecifics = NotificationDetails(
+      android: androidPlatformChannelSpecifics,
+      iOS: iOSPlatformChannelSpecifics,
+    );
+
+    await _localNotifications.show(
+      DateTime.now().millisecondsSinceEpoch.remainder(100000), // Unique ID
+      title,
+      body,
+      platformChannelSpecifics,
+      payload: 'ride_$rideId',
+    );
+  }
+
+  @override
+  void dispose() {
+    _pollingTimer?.cancel();
+    _refreshTimer?.cancel();
+    super.dispose();
+  }
+
+  void _startPolling() {
+    // OPTIMIZATION: Reduced polling frequency and added smart polling
+    _pollingTimer = Timer.periodic(const Duration(seconds: 15), (timer) {
+      if (mounted) {
+        _checkForRideStatusChanges();
+        // Also refresh rides list periodically if not already fetching
+        if (!_isFetchingRides) {
+          _fetchRides();
+        }
+      }
     });
+
+    // Also check immediately when starting for instant response
+    _checkForRideStatusChanges();
+  }
+
+  Future<void> _checkForRideStatusChanges() async {
+    // Skip if already checking to prevent multiple simultaneous calls
+    if (_isCheckingRides) {
+      print('⚠️ Driver: Skipping ride check - previous call still in progress');
+      return;
+    }
+
+    _isCheckingRides = true;
 
     try {
       final prefs = await SharedPreferences.getInstance();
-      final token = prefs.getString('token');
+      final token = prefs.getString('auth_token');
 
-      final response = await http.get(
-        Uri.parse('http://192.168.10.60:8000/api/driver/rides'),
-        headers: {
-          'Authorization': 'Bearer $token',
-          'Accept': 'application/json',
-        },
-      );
+      if (token == null) {
+        _isCheckingRides = false;
+        return;
+      }
+
+      print('🚗 Driver: Loading rides from: ${ApiConstants.driverRidesUrl}');
+      final response = await http
+          .get(
+            Uri.parse(ApiConstants.driverRidesUrl),
+            headers: {
+              'Authorization': 'Bearer $token',
+              'Accept': 'application/json',
+            },
+          )
+          .timeout(const Duration(seconds: 15));
+
+      print('🚗 Driver: Rides response status: ${response.statusCode}');
+      print('🚗 Driver: Rides response body: ${response.body}');
 
       if (response.statusCode == 200) {
         final data = jsonDecode(response.body);
-        print('DEBUG: Raw API response: $data'); // Debug print
-
-        List<Map<String, dynamic>> rides = [];
+        List<Map<String, dynamic>> currentRides = [];
 
         // Handle different possible response formats
         dynamic ridesData;
@@ -55,20 +181,11 @@ class _MyRidesScreenState extends State<MyRidesScreen> {
           ridesData = [];
         }
 
-        print(
-          'DEBUG: Rides data type: ${ridesData.runtimeType}',
-        ); // Debug print
-        print('DEBUG: Rides data: $ridesData'); // Debug print
-
         if (ridesData is List) {
-          print('DEBUG: Processing ${ridesData.length} rides'); // Debug print
           for (int i = 0; i < ridesData.length; i++) {
             try {
               var ride = ridesData[i];
-              print('DEBUG: Processing ride $i: $ride'); // Debug print
-
               if (ride is Map) {
-                // Ensure all required fields are present and properly typed
                 Map<String, dynamic> safeRide = {
                   'id': ride['id']?.toString() ?? '',
                   'customer_name':
@@ -81,39 +198,332 @@ class _MyRidesScreenState extends State<MyRidesScreen> {
                   'status': ride['status']?.toString() ?? 'pending',
                   'scheduled_at': ride['scheduled_at']?.toString(),
                 };
-                rides.add(safeRide);
-                print('DEBUG: Added safe ride: $safeRide'); // Debug print
-              } else {
-                print(
-                  'DEBUG: Ride $i is not a Map, type: ${ride.runtimeType}',
-                ); // Debug print
+                currentRides.add(safeRide);
               }
             } catch (e) {
-              print('DEBUG: Error processing ride $i: $e'); // Debug print
-              // Continue with next ride
+              print('Error processing ride $i: $e');
             }
           }
-        } else {
-          print(
-            'DEBUG: Rides data is not a List, type: ${ridesData.runtimeType}',
-          ); // Debug print
         }
 
+        // Removed naïve cancellation detection based on disappearance.
+        // Disappearance can mean the ride was completed (not just cancelled)
+        // because backend returns only active rides. Avoid false alerts.
+
+        // Check for status changes
+        for (final currentRide in currentRides) {
+          final rideId = currentRide['id'].toString();
+          final currentStatus = currentRide['status'];
+          final previousRide = _previousRides.firstWhere(
+            (ride) => ride['id'].toString() == rideId,
+            orElse: () => <String, dynamic>{},
+          );
+
+          if (previousRide.isNotEmpty) {
+            final previousStatus = previousRide['status'];
+            if (currentStatus != previousStatus) {
+              print(
+                '🔄 Ride $rideId status changed from $previousStatus to $currentStatus',
+              );
+
+              // Handle specific status changes
+              if (currentStatus == 'completed') {
+                final customerName = currentRide['customerName'] ?? 'Customer';
+
+                // Show real notification at top of phone
+                await _showRideNotification(
+                  'Ride Completed',
+                  'Ride $rideId with $customerName has been completed!',
+                  rideId,
+                );
+
+                // Store notification in history
+                await _notificationService.addRideCompletedNotification(
+                  rideId: rideId,
+                  customerName: customerName,
+                  fare:
+                      0.0, // Default fare, you might want to get actual fare from ride data
+                );
+
+                print(
+                  '✅ Ride $rideId completed with $customerName - REAL NOTIFICATION SHOWN!',
+                );
+              }
+            }
+          }
+        }
+
+        // Filter out completed rides - only show active rides
+        final activeRides =
+            currentRides.where((ride) {
+              final status = ride['status']?.toString() ?? '';
+              return status != 'completed' && status != 'cancelled';
+            }).toList();
+
+        // Update the rides list and previous rides
         setState(() {
-          _rides = rides;
-          _loading = false;
+          _rides = activeRides;
+          _previousRides = currentRides; // Keep all rides for comparison
         });
-      } else {
-        setState(() {
-          _error = 'Failed to load rides: ${response.statusCode}';
-          _loading = false;
-        });
+
+        print(
+          '🚗 Driver: Showing ${activeRides.length} active rides (filtered out completed/cancelled)',
+        );
       }
     } catch (e) {
+      if (e.toString().contains('TimeoutException')) {
+        print(
+          '⚠️ Driver: Ride status check timeout - server may be slow, will retry next cycle',
+        );
+      } else {
+        print('❌ Error checking for ride status changes: $e');
+      }
+    } finally {
+      _isCheckingRides = false; // Always reset the flag
+    }
+  }
+
+  Future<void> _fetchRides() async {
+    if (_isFetchingRides) return;
+    _isFetchingRides = true;
+    if (mounted) {
       setState(() {
-        _error = 'Error: $e';
-        _loading = false;
+        _loading = !_everLoaded && _rides.isEmpty;
+        _error = '';
       });
+    }
+
+    // Quick ping to avoid long hangs if server is unreachable
+    final reachable = await _pingBackend();
+    if (!reachable) {
+      if (_everLoaded) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text('Server unreachable. Will retry.'),
+              behavior: SnackBarBehavior.floating,
+            ),
+          );
+          setState(() {
+            _loading = false;
+            // Keep previous rides visible, avoid blocking error panel
+          });
+        }
+      } else {
+        // Try cached rides; if none, show empty state instead of error panel
+        await _loadCachedRides();
+        if (mounted) {
+          setState(() {
+            _loading = false;
+            _error = '';
+          });
+        }
+      }
+      _isFetchingRides = false;
+      return;
+    }
+
+    int retryCount = 0;
+    const maxRetries = 3;
+
+    while (retryCount < maxRetries) {
+      try {
+        print(
+          '🚗 Driver: Loading rides (attempt ${retryCount + 1}/$maxRetries) from: ${ApiConstants.driverRidesUrl}',
+        );
+        final response = await ApiClient.get(
+          ApiConstants.driverRidesUrl,
+          timeout: const Duration(seconds: 15),
+        );
+
+        print('🚗 Driver: Rides response status: ${response.statusCode}');
+        print('🚗 Driver: Rides response body: ${response.body}');
+
+        if (response.statusCode == 200) {
+          final data = jsonDecode(response.body);
+          print('DEBUG: Raw API response: $data'); // Debug print
+
+          List<Map<String, dynamic>> rides = [];
+
+          // Handle different possible response formats
+          dynamic ridesData;
+          if (data is Map) {
+            ridesData = data['rides'];
+          } else if (data is List) {
+            ridesData = data;
+          } else {
+            ridesData = [];
+          }
+
+          print(
+            'DEBUG: Rides data type: ${ridesData.runtimeType}',
+          ); // Debug print
+          print('DEBUG: Rides data: $ridesData'); // Debug print
+
+          if (ridesData is List) {
+            print('DEBUG: Processing ${ridesData.length} rides'); // Debug print
+            for (int i = 0; i < ridesData.length; i++) {
+              try {
+                var ride = ridesData[i];
+                print('DEBUG: Processing ride $i: $ride'); // Debug print
+
+                if (ride is Map) {
+                  // Ensure all required fields are present and properly typed
+                  Map<String, dynamic> safeRide = {
+                    'id': ride['id']?.toString() ?? '',
+                    'customer_name':
+                        ride['customer_name']?.toString() ?? 'Unknown',
+                    'customer_phone':
+                        ride['customer_phone']?.toString() ?? 'N/A',
+                    'pickup_location':
+                        ride['pickup_location']?.toString() ?? 'N/A',
+                    'dropoff_location':
+                        ride['dropoff_location']?.toString() ?? 'N/A',
+                    'status': ride['status']?.toString() ?? 'pending',
+                    'scheduled_at': ride['scheduled_at']?.toString(),
+                  };
+                  rides.add(safeRide);
+                  print('DEBUG: Added safe ride: $safeRide'); // Debug print
+                } else {
+                  print(
+                    'DEBUG: Ride $i is not a Map, type: ${ride.runtimeType}',
+                  ); // Debug print
+                }
+              } catch (e) {
+                print('DEBUG: Error processing ride $i: $e'); // Debug print
+                // Continue with next ride
+              }
+            }
+          } else {
+            print(
+              'DEBUG: Rides data is not a List, type: ${ridesData.runtimeType}',
+            ); // Debug print
+          }
+
+          // Filter out completed rides - only show active rides
+          final activeRides =
+              rides.where((ride) {
+                final status = ride['status']?.toString() ?? '';
+                return status != 'completed' && status != 'cancelled';
+              }).toList();
+
+          if (mounted) {
+            setState(() {
+              _rides = activeRides;
+              _loading = false;
+              _everLoaded = true;
+            });
+          }
+
+          // Cache active rides for instant next open
+          try {
+            final prefs = await SharedPreferences.getInstance();
+            await prefs.setString(
+              'driver_cached_active_rides',
+              jsonEncode(activeRides),
+            );
+          } catch (_) {}
+
+          print(
+            '✅ Driver: Loaded ${activeRides.length} active rides (filtered out completed/cancelled)',
+          );
+          break; // Success, exit the retry loop
+        } else {
+          throw Exception('Failed to load rides: ${response.statusCode}');
+        }
+      } catch (e) {
+        retryCount++;
+        if (e.toString().contains('TimeoutException')) {
+          print(
+            '⚠️ Driver: Rides loading timeout (attempt $retryCount/$maxRetries)',
+          );
+        } else {
+          print(
+            '❌ Driver: Rides loading error (attempt $retryCount/$maxRetries): $e',
+          );
+        }
+
+        if (retryCount >= maxRetries) {
+          print('❌ Driver: Rides loading failed after $maxRetries attempts');
+          // On failure after we had a successful load before → show snack only
+          if (_everLoaded) {
+            if (mounted) {
+              ScaffoldMessenger.of(context).showSnackBar(
+                const SnackBar(
+                  content: Text('Could not refresh rides. Will retry.'),
+                  behavior: SnackBarBehavior.floating,
+                ),
+              );
+            }
+          } else {
+            // Show cached rides if any; otherwise show empty state (no error panel)
+            await _loadCachedRides();
+            if (mounted) {
+              setState(() {
+                _loading = false;
+                _error = '';
+              });
+            }
+          }
+          break;
+        }
+
+        // Wait before retrying
+        await Future.delayed(Duration(seconds: retryCount));
+      }
+    }
+    _isFetchingRides = false;
+  }
+
+  // Load last known rides from cache for instant UI
+  Future<void> _loadCachedRides() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final cached = prefs.getString('driver_cached_active_rides');
+      if (cached != null && cached.isNotEmpty) {
+        final List<dynamic> data = jsonDecode(cached);
+        final cachedRides =
+            data
+                .whereType<Map<String, dynamic>>()
+                .map(
+                  (e) => {
+                    'id': e['id']?.toString() ?? '',
+                    'customer_name':
+                        e['customer_name']?.toString() ?? 'Customer',
+                    'customer_phone': e['customer_phone']?.toString() ?? 'N/A',
+                    'pickup_location':
+                        e['pickup_location']?.toString() ?? 'N/A',
+                    'dropoff_location':
+                        e['dropoff_location']?.toString() ?? 'N/A',
+                    'status': e['status']?.toString() ?? 'pending',
+                    'scheduled_at': e['scheduled_at']?.toString(),
+                  },
+                )
+                .toList();
+        if (mounted) {
+          setState(() {
+            _rides = cachedRides;
+            _previousRides = cachedRides;
+            _loading = false;
+          });
+        }
+      }
+    } catch (_) {}
+  }
+
+  // Fast backend reachability check (more permissive)
+  Future<bool> _pingBackend() async {
+    try {
+      final uri = Uri.parse(ApiConstants.baseUrl);
+      final response = await http.get(uri).timeout(const Duration(seconds: 3));
+      // Consider any HTTP response as reachable (even 404/405)
+      return response.statusCode > 0;
+    } on TimeoutException {
+      return false;
+    } on SocketException {
+      return false;
+    } catch (_) {
+      return false;
     }
   }
 
@@ -306,9 +716,6 @@ class _MyRidesScreenState extends State<MyRidesScreen> {
         }
 
         final ride = _rides[index];
-        if (ride == null) {
-          return const SizedBox.shrink();
-        }
 
         try {
           final status = (ride['status'] ?? 'pending').toString();
@@ -517,20 +924,15 @@ class _MyRidesScreenState extends State<MyRidesScreen> {
         case 'accepted':
           final canStart = _canStartRide(ride, isScheduled);
           String buttonTitle = 'Start Ride';
-          String? disabledReason;
 
           if (isScheduled && !canStart) {
             final scheduledAt = ride['scheduled_at'];
             if (scheduledAt != null && scheduledAt.toString().isNotEmpty) {
               try {
-                final scheduledTime =
-                    DateTime.parse(scheduledAt.toString()).toLocal();
                 final formattedTime = _formatTime(scheduledAt.toString());
                 buttonTitle = 'Start Ride at $formattedTime';
-                disabledReason = 'Ride is scheduled for $formattedTime';
               } catch (e) {
                 buttonTitle = 'Start Ride (Scheduled)';
-                disabledReason = 'Ride is scheduled for later';
               }
             }
           }
@@ -554,6 +956,17 @@ class _MyRidesScreenState extends State<MyRidesScreen> {
               Expanded(
                 flex: 1,
                 child: _buildActionButton(
+                  title: 'Chat',
+                  icon: Icons.chat,
+                  onTap: () => _openChat(ride),
+                  isEnabled: true,
+                  color: const Color(0xFF3498DB),
+                ),
+              ),
+              const SizedBox(width: 8), // Reduced spacing
+              Expanded(
+                flex: 1,
+                child: _buildActionButton(
                   title: 'Cancel',
                   icon: Icons.close,
                   onTap: () => _updateRideStatus(rideId, 'cancelled'),
@@ -564,16 +977,30 @@ class _MyRidesScreenState extends State<MyRidesScreen> {
             ],
           );
         case 'in_progress':
-          return Row(
+          return Column(
             children: [
-              Expanded(
-                child: _buildActionButton(
-                  title: 'Complete Ride',
-                  icon: Icons.check_circle,
-                  onTap: () => _updateRideStatus(rideId, 'completed'),
-                  isEnabled: true,
-                  color: const Color(0xFF27AE60),
-                ),
+              Row(
+                children: [
+                  Expanded(
+                    child: _buildActionButton(
+                      title: 'Cash collected',
+                      icon: Icons.check_circle,
+                      onTap: () => _confirmCashCollected(rideId),
+                      isEnabled: true,
+                      color: const Color(0xFF27AE60),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: _buildActionButton(
+                      title: 'Chat',
+                      icon: Icons.chat,
+                      onTap: () => _openChat(ride),
+                      isEnabled: true,
+                      color: const Color(0xFF3498DB),
+                    ),
+                  ),
+                ],
               ),
             ],
           );
@@ -787,10 +1214,38 @@ class _MyRidesScreenState extends State<MyRidesScreen> {
     }
   }
 
+  Future<void> _confirmCashCollected(dynamic rideId) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) {
+        return AlertDialog(
+          title: const Text('Confirm cash collection'),
+          content: const Text(
+            'Have you collected the full cash amount from the customer?',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(context).pop(false),
+              child: const Text('Not yet'),
+            ),
+            TextButton(
+              onPressed: () => Navigator.of(context).pop(true),
+              child: const Text('Yes, collected'),
+            ),
+          ],
+        );
+      },
+    );
+
+    if (confirmed == true) {
+      await _updateRideStatus(rideId, 'completed');
+    }
+  }
+
   Future<void> _updateRideStatus(dynamic rideId, String status) async {
     try {
       final prefs = await SharedPreferences.getInstance();
-      final token = prefs.getString('token');
+      final token = prefs.getString('auth_token');
 
       // Get current phone time
       final now = DateTime.now();
@@ -799,24 +1254,66 @@ class _MyRidesScreenState extends State<MyRidesScreen> {
       // Convert rideId to string if it's not already
       final rideIdString = rideId.toString();
 
-      final response = await http.post(
-        Uri.parse('http://192.168.10.60:8000/api/ride/update-status'),
-        headers: {
-          'Authorization': 'Bearer $token',
-          'Accept': 'application/json',
-          'Content-Type': 'application/json',
-        },
-        body: jsonEncode({
-          'ride_id': rideIdString,
-          'status': status,
-          'current_time': currentTime,
-        }),
-      );
+      final response = await http
+          .post(
+            Uri.parse('${ApiConstants.baseUrl}/ride/update-status'),
+            headers: {
+              'Authorization': 'Bearer $token',
+              'Accept': 'application/json',
+              'Content-Type': 'application/json',
+            },
+            body: jsonEncode({
+              'ride_id': rideIdString,
+              'status': status,
+              'current_time': currentTime,
+            }),
+          )
+          .timeout(const Duration(seconds: 15));
 
       if (response.statusCode == 200) {
+        print(
+          '🚗 Driver: update-status 200 OK for ride ' +
+              rideIdString +
+              ' -> ' +
+              status,
+        );
+        print('🚗 Driver: update-status body: ' + response.body);
         if (mounted) {
-          // If ride is completed, remove it from the list immediately
-          if (status == 'completed') {
+          // Store notification based on status
+          final ride = _rides.firstWhere((ride) {
+            final rideIdFromList = ride['id'];
+            if (rideIdFromList is int) {
+              return rideIdFromList == int.tryParse(rideIdString);
+            } else if (rideIdFromList is String) {
+              return rideIdFromList == rideIdString;
+            }
+            return false;
+          }, orElse: () => <String, dynamic>{});
+
+          if (ride.isNotEmpty) {
+            final customerName = ride['customer_name'] ?? 'Customer';
+
+            if (status == 'completed') {
+              // Store ride completed notification
+              await _notificationService.addRideCompletedNotification(
+                rideId: rideIdString,
+                customerName: customerName,
+                fare:
+                    0.0, // You might want to get the actual fare from the ride data
+              );
+            } else if (status == 'cancelled') {
+              // Store ride cancelled notification
+              await _notificationService.addRideCancelledNotification(
+                rideId: rideIdString,
+                customerName: customerName,
+                reason: 'Cancelled by driver',
+                cancelledBy: 'driver',
+              );
+            }
+          }
+
+          // If ride is completed or cancelled, remove it from the list immediately
+          if (status == 'completed' || status == 'cancelled') {
             setState(() {
               _rides.removeWhere((ride) {
                 final rideIdFromList = ride['id'];
@@ -830,13 +1327,27 @@ class _MyRidesScreenState extends State<MyRidesScreen> {
               });
             });
           } else {
-            // For other status updates, refresh the list to get updated status
+            // Optimistically update status locally, then refresh in background
+            setState(() {
+              for (var i = 0; i < _rides.length; i++) {
+                final rid = _rides[i]['id'];
+                final matches =
+                    (rid is int
+                        ? rid == int.tryParse(rideIdString)
+                        : (rid is String ? rid == rideIdString : false));
+                if (matches) {
+                  _rides[i] = Map<String, dynamic>.from(_rides[i])
+                    ..['status'] = status;
+                  break;
+                }
+              }
+            });
             _fetchRides();
           }
 
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(
-              content: Text('Ride ${status} successfully!'),
+              content: Text('Ride ' + status + ' successfully!'),
               backgroundColor: const Color(0xFF27AE60),
               behavior: SnackBarBehavior.floating,
               shape: RoundedRectangleBorder(
@@ -875,17 +1386,46 @@ class _MyRidesScreenState extends State<MyRidesScreen> {
       }
     } catch (e) {
       if (mounted) {
+        String errorMessage = 'Error updating ride status';
+        if (e.toString().contains('TimeoutException')) {
+          errorMessage =
+              'Request timeout - server may be slow. Please try again.';
+        } else if (e.toString().contains('SocketException')) {
+          errorMessage = 'Connection error - check your internet connection.';
+        } else {
+          errorMessage = 'Error: $e';
+        }
+
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text('Error: $e'),
+            content: Text(errorMessage),
             backgroundColor: const Color(0xFFE74C3C),
             behavior: SnackBarBehavior.floating,
             shape: RoundedRectangleBorder(
               borderRadius: BorderRadius.circular(10),
             ),
+            duration: const Duration(seconds: 4),
           ),
         );
       }
     }
+  }
+
+  void _openChat(Map<String, dynamic> ride) {
+    final rideId = ride['id'].toString();
+    final customerName = ride['customer_name'] ?? 'Customer';
+    final customerId = ride['customer_id']?.toString() ?? '';
+
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder:
+            (context) => DriverChatScreen(
+              rideId: rideId,
+              customerName: customerName,
+              customerId: customerId,
+            ),
+      ),
+    );
   }
 }

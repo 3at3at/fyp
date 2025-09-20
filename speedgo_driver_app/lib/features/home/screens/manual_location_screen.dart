@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 import 'dart:convert';
+import '../../../config/api_constants.dart';
 
 class ManualLocationScreen extends StatefulWidget {
   const ManualLocationScreen({super.key});
@@ -41,7 +42,7 @@ class _ManualLocationScreenState extends State<ManualLocationScreen> {
 
     try {
       final prefs = await SharedPreferences.getInstance();
-      final token = prefs.getString('token');
+      final token = prefs.getString('auth_token');
 
       if (token == null) {
         setState(() {
@@ -51,15 +52,17 @@ class _ManualLocationScreenState extends State<ManualLocationScreen> {
         return;
       }
 
-      final response = await http.post(
-        Uri.parse('http://192.168.10.60:8000/api/gps/update-location'),
-        headers: {
-          'Authorization': 'Bearer $token',
-          'Accept': 'application/json',
-          'Content-Type': 'application/json',
-        },
-        body: jsonEncode({'latitude': lat, 'longitude': lng}),
-      );
+      final response = await http
+          .post(
+            Uri.parse('${ApiConstants.baseUrl}/gps/update-location'),
+            headers: {
+              'Authorization': 'Bearer $token',
+              'Accept': 'application/json',
+              'Content-Type': 'application/json',
+            },
+            body: jsonEncode({'latitude': lat, 'longitude': lng}),
+          )
+          .timeout(const Duration(seconds: 30));
 
       if (response.statusCode == 200) {
         setState(() {

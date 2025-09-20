@@ -9,6 +9,7 @@ use App\Http\Controllers\Api\GpsTrackingController;
 use App\Http\Controllers\Api\ChatController;
 use App\Http\Controllers\Api\NotificationController;
 use App\Http\Controllers\Api\NotificationV1Controller;
+use App\Http\Controllers\Api\CustomerController as Ctl;
 
 /*
 |--------------------------------------------------------------------------
@@ -29,6 +30,9 @@ Route::get('/test', function () {
     ]);
 });
 
+// Public route to serve avatars if web server isn't configured
+Route::get('/avatars/{filename}', [Ctl::class, 'serveAvatar'])->where('filename', '.*');
+
 // User info route
 Route::middleware('auth:sanctum')->get('/user', function (Request $request) {
     return $request->user();
@@ -44,6 +48,13 @@ Route::prefix('auth')->group(function () {
     Route::post('/resend-otp', [AuthController::class, 'resendOtp']);
     Route::post('/manual-verify', [AuthController::class, 'manualVerify']); // For trial account
     Route::post('/logout', [AuthController::class, 'logout']);
+    // Password reset via email code
+    Route::post('/password/forgot', [AuthController::class, 'forgotPassword']);
+    Route::post('/password/reset', [AuthController::class, 'resetPassword']);
+    Route::post('/password/forgot-by-phone', [AuthController::class, 'forgotPasswordByPhone']);
+    Route::post('/password/verify-code', [AuthController::class, 'verifyResetCode']);
+    // Revoke all tokens for this user
+    Route::post('/logout-all', [AuthController::class, 'logoutAll']);
 });
 
 // Protected routes (require authentication)
@@ -54,6 +65,9 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::get('/', [CustomerController::class, 'getProfile']);
         Route::put('/update', [CustomerController::class, 'updateProfile']);
         Route::get('/active-rides', [RideController::class, 'getActiveRides']);
+        Route::post('/change-password', [CustomerController::class, 'changePassword']);
+        Route::delete('/delete', [CustomerController::class, 'deleteAccount']);
+        Route::post('/avatar', [CustomerController::class, 'uploadAvatar']);
     });
     
     // Driver routes

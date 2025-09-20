@@ -5,6 +5,7 @@ import 'package:geolocator/geolocator.dart';
 import '../models/driver_location.dart';
 import '../models/ride_tracking.dart';
 import '../services/gps_tracking_service.dart';
+import '../../chat/screens/chat_screen.dart';
 
 import '../models/active_ride.dart';
 
@@ -26,16 +27,19 @@ class LiveTrackingScreen extends StatefulWidget {
   State<LiveTrackingScreen> createState() => _LiveTrackingScreenState();
 }
 
-class _LiveTrackingScreenState extends State<LiveTrackingScreen> {
+class _LiveTrackingScreenState extends State<LiveTrackingScreen>
+    with TickerProviderStateMixin {
   final GpsTrackingService _gpsService = GpsTrackingService();
   GoogleMapController? _mapController;
   Timer? _locationTimer;
-  
+  late AnimationController _pulseController;
+
   DriverLocation? _driverLocation;
   RideTracking? _rideTracking;
   Position? _currentPosition;
   bool _isLoading = true;
   String _errorMessage = '';
+  bool _isUpdating = false; // Track if location is being updated
 
   // Default Beirut coordinates
   static const LatLng _defaultLocation = LatLng(33.8935, 35.5018);
@@ -43,6 +47,10 @@ class _LiveTrackingScreenState extends State<LiveTrackingScreen> {
   @override
   void initState() {
     super.initState();
+    _pulseController = AnimationController(
+      duration: const Duration(seconds: 1),
+      vsync: this,
+    )..repeat();
     _initializeTracking();
   }
 
@@ -50,6 +58,7 @@ class _LiveTrackingScreenState extends State<LiveTrackingScreen> {
   void dispose() {
     _locationTimer?.cancel();
     _mapController?.dispose();
+    _pulseController.dispose();
     super.dispose();
   }
 
@@ -57,13 +66,13 @@ class _LiveTrackingScreenState extends State<LiveTrackingScreen> {
     try {
       // Get current location
       await _getCurrentLocation();
-      
+
       // Start tracking
       _startLocationTracking();
-      
+
       // Load initial data
       await _loadTrackingData();
-      
+
       setState(() {
         _isLoading = false;
       });
@@ -119,23 +128,30 @@ class _LiveTrackingScreenState extends State<LiveTrackingScreen> {
   }
 
   void _startLocationTracking() {
-    // Update location every 1 minute
-    _locationTimer = Timer.periodic(const Duration(minutes: 1), (timer) {
+    // Update location every 10 seconds for real-time tracking
+    _locationTimer = Timer.periodic(const Duration(seconds: 10), (timer) {
       _loadTrackingData();
     });
   }
 
   Future<void> _loadTrackingData() async {
     try {
+      setState(() {
+        _isUpdating = true;
+      });
+
       // Get driver location
-      final driverLocation = await _gpsService.getDriverLocation(widget.driverId);
-      
+      final driverLocation = await _gpsService.getDriverLocation(
+        widget.driverId,
+      );
+
       // Get ride ETA
       final rideTracking = await _gpsService.getRideETA(widget.rideId);
 
       setState(() {
         _driverLocation = driverLocation;
         _rideTracking = rideTracking;
+        _isUpdating = false;
       });
 
       // Update map if driver location is available
@@ -144,15 +160,20 @@ class _LiveTrackingScreenState extends State<LiveTrackingScreen> {
       }
     } catch (e) {
       print('Error loading tracking data: $e');
+      setState(() {
+        _isUpdating = false;
+      });
     }
   }
 
   void _updateMapCamera() {
     if (_driverLocation != null && _mapController != null) {
-      final driverLatLng = LatLng(_driverLocation!.latitude, _driverLocation!.longitude);
-      _mapController!.animateCamera(
-        CameraUpdate.newLatLngZoom(driverLatLng, 15),
+      final driverLatLng = LatLng(
+        _driverLocation!.latitude,
+        _driverLocation!.longitude,
       );
+      // Smooth camera animation to follow driver
+      _mapController!.animateCamera(CameraUpdate.newLatLng(driverLatLng));
     }
   }
 
@@ -164,18 +185,23 @@ class _LiveTrackingScreenState extends State<LiveTrackingScreen> {
       markers.add(
         Marker(
           markerId: const MarkerId('driver'),
-          position: LatLng(_driverLocation!.latitude, _driverLocation!.longitude),
+          position: LatLng(
+            _driverLocation!.latitude,
+            _driverLocation!.longitude,
+          ),
           icon: BitmapDescriptor.defaultMarkerWithHue(BitmapDescriptor.hueBlue),
           infoWindow: InfoWindow(
             title: widget.driverName,
-            snippet: 'Speed: ${_driverLocation!.speed?.toStringAsFixed(1) ?? 'N/A'} km/h',
+            snippet:
+                'Speed: ${_driverLocation!.speed?.toStringAsFixed(1) ?? 'N/A'} km/h',
           ),
         ),
       );
     }
 
     // Add pickup location marker (from activeRide if available, otherwise from rideTracking)
-    if (widget.activeRide?.pickupLatitude != null && widget.activeRide?.pickupLongitude != null) {
+    if (widget.activeRide?.pickupLatitude != null &&
+        widget.activeRide?.pickupLongitude != null) {
       markers.add(
         Marker(
           markerId: const MarkerId('pickup'),
@@ -183,7 +209,9 @@ class _LiveTrackingScreenState extends State<LiveTrackingScreen> {
             widget.activeRide!.pickupLatitude!,
             widget.activeRide!.pickupLongitude!,
           ),
-          icon: BitmapDescriptor.defaultMarkerWithHue(BitmapDescriptor.hueGreen),
+          icon: BitmapDescriptor.defaultMarkerWithHue(
+            BitmapDescriptor.hueGreen,
+          ),
           infoWindow: InfoWindow(
             title: 'Pickup Location',
             snippet: widget.activeRide!.pickupLocation,
@@ -198,7 +226,9 @@ class _LiveTrackingScreenState extends State<LiveTrackingScreen> {
             _rideTracking!.pickupLocation.latitude,
             _rideTracking!.pickupLocation.longitude,
           ),
-          icon: BitmapDescriptor.defaultMarkerWithHue(BitmapDescriptor.hueGreen),
+          icon: BitmapDescriptor.defaultMarkerWithHue(
+            BitmapDescriptor.hueGreen,
+          ),
           infoWindow: const InfoWindow(
             title: 'Pickup Location',
             snippet: 'Your pickup point',
@@ -208,7 +238,8 @@ class _LiveTrackingScreenState extends State<LiveTrackingScreen> {
     }
 
     // Add dropoff location marker (from activeRide if available)
-    if (widget.activeRide?.destinationLatitude != null && widget.activeRide?.destinationLongitude != null) {
+    if (widget.activeRide?.destinationLatitude != null &&
+        widget.activeRide?.destinationLongitude != null) {
       markers.add(
         Marker(
           markerId: const MarkerId('dropoff'),
@@ -273,8 +304,18 @@ class _LiveTrackingScreenState extends State<LiveTrackingScreen> {
         elevation: 0,
         actions: [
           IconButton(
-            icon: const Icon(Icons.refresh),
-            onPressed: _loadTrackingData,
+            icon:
+                _isUpdating
+                    ? const SizedBox(
+                      width: 20,
+                      height: 20,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        valueColor: AlwaysStoppedAnimation<Color>(Colors.white),
+                      ),
+                    )
+                    : const Icon(Icons.refresh),
+            onPressed: _isUpdating ? null : _loadTrackingData,
           ),
         ],
       ),
@@ -287,9 +328,13 @@ class _LiveTrackingScreenState extends State<LiveTrackingScreen> {
               _updateMapCamera();
             },
             initialCameraPosition: CameraPosition(
-              target: _driverLocation != null
-                  ? LatLng(_driverLocation!.latitude, _driverLocation!.longitude)
-                  : _defaultLocation,
+              target:
+                  _driverLocation != null
+                      ? LatLng(
+                        _driverLocation!.latitude,
+                        _driverLocation!.longitude,
+                      )
+                      : _defaultLocation,
               zoom: 15,
             ),
             markers: _getMarkers(),
@@ -298,7 +343,7 @@ class _LiveTrackingScreenState extends State<LiveTrackingScreen> {
             zoomControlsEnabled: false,
             mapToolbarEnabled: false,
           ),
-          
+
           // Tracking Info Panel
           Positioned(
             bottom: 0,
@@ -329,7 +374,7 @@ class _LiveTrackingScreenState extends State<LiveTrackingScreen> {
                       borderRadius: BorderRadius.circular(2),
                     ),
                   ),
-                  
+
                   Padding(
                     padding: const EdgeInsets.all(20),
                     child: Column(
@@ -340,8 +385,13 @@ class _LiveTrackingScreenState extends State<LiveTrackingScreen> {
                             CircleAvatar(
                               backgroundColor: Colors.blue,
                               child: Text(
-                                widget.driverName.isNotEmpty ? widget.driverName[0].toUpperCase() : 'D',
-                                style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold),
+                                widget.driverName.isNotEmpty
+                                    ? widget.driverName[0].toUpperCase()
+                                    : 'D',
+                                style: const TextStyle(
+                                  color: Colors.white,
+                                  fontWeight: FontWeight.bold,
+                                ),
                               ),
                             ),
                             const SizedBox(width: 12),
@@ -357,9 +407,14 @@ class _LiveTrackingScreenState extends State<LiveTrackingScreen> {
                                     ),
                                   ),
                                   Text(
-                                    _driverLocation?.status == 'available' ? 'Available' : 'On the way',
+                                    _driverLocation?.status == 'available'
+                                        ? 'Available'
+                                        : 'On the way',
                                     style: TextStyle(
-                                      color: _driverLocation?.status == 'available' ? Colors.green : Colors.orange,
+                                      color:
+                                          _driverLocation?.status == 'available'
+                                              ? Colors.green
+                                              : Colors.orange,
                                       fontWeight: FontWeight.w500,
                                     ),
                                   ),
@@ -371,15 +426,33 @@ class _LiveTrackingScreenState extends State<LiveTrackingScreen> {
                               onPressed: () {
                                 // TODO: Implement call driver functionality
                                 ScaffoldMessenger.of(context).showSnackBar(
-                                  const SnackBar(content: Text('Calling driver...')),
+                                  const SnackBar(
+                                    content: Text('Calling driver...'),
+                                  ),
+                                );
+                              },
+                            ),
+                            IconButton(
+                              icon: const Icon(Icons.chat),
+                              onPressed: () {
+                                Navigator.push(
+                                  context,
+                                  MaterialPageRoute(
+                                    builder:
+                                        (context) => ChatScreen(
+                                          rideId: widget.rideId.toString(),
+                                          driverName: widget.driverName,
+                                          driverId: widget.driverId.toString(),
+                                        ),
+                                  ),
                                 );
                               },
                             ),
                           ],
                         ),
-                        
+
                         const SizedBox(height: 20),
-                        
+
                         // ETA and Distance
                         Row(
                           children: [
@@ -387,7 +460,9 @@ class _LiveTrackingScreenState extends State<LiveTrackingScreen> {
                               child: _buildInfoCard(
                                 icon: Icons.access_time,
                                 title: 'ETA',
-                                value: _gpsService.formatETA(_rideTracking?.etaMinutes),
+                                value: _gpsService.formatETA(
+                                  _rideTracking?.etaMinutes,
+                                ),
                                 color: Colors.blue,
                               ),
                             ),
@@ -396,24 +471,60 @@ class _LiveTrackingScreenState extends State<LiveTrackingScreen> {
                               child: _buildInfoCard(
                                 icon: Icons.directions_car,
                                 title: 'Distance',
-                                value: _gpsService.formatDistance(_rideTracking?.distanceMeters),
+                                value: _gpsService.formatDistance(
+                                  _rideTracking?.distanceMeters,
+                                ),
                                 color: Colors.green,
                               ),
                             ),
                           ],
                         ),
-                        
+
                         const SizedBox(height: 16),
-                        
-                        // Last updated
-                        if (_driverLocation != null)
-                          Text(
-                            'Last updated: ${_formatLastUpdated(_driverLocation!.lastUpdated)}',
-                            style: TextStyle(
-                              color: Colors.grey[600],
-                              fontSize: 12,
-                            ),
-                          ),
+
+                        // Live status and last updated
+                        Row(
+                          children: [
+                            if (_isUpdating)
+                              Row(
+                                children: [
+                                  AnimatedBuilder(
+                                    animation: _pulseController,
+                                    builder: (context, child) {
+                                      return Container(
+                                        width: 8,
+                                        height: 8,
+                                        decoration: BoxDecoration(
+                                          color: Colors.green.withOpacity(
+                                            0.5 +
+                                                (0.5 * _pulseController.value),
+                                          ),
+                                          shape: BoxShape.circle,
+                                        ),
+                                      );
+                                    },
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Text(
+                                    'Live',
+                                    style: TextStyle(
+                                      color: Colors.green[600],
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w500,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            if (_driverLocation != null)
+                              Text(
+                                ' • Updated: ${_formatLastUpdated(_driverLocation!.lastUpdated)}',
+                                style: TextStyle(
+                                  color: Colors.grey[600],
+                                  fontSize: 12,
+                                ),
+                              ),
+                          ],
+                        ),
                       ],
                     ),
                   ),
@@ -468,7 +579,7 @@ class _LiveTrackingScreenState extends State<LiveTrackingScreen> {
   String _formatLastUpdated(DateTime lastUpdated) {
     final now = DateTime.now();
     final difference = now.difference(lastUpdated);
-    
+
     if (difference.inMinutes < 1) {
       return 'Just now';
     } else if (difference.inMinutes < 60) {

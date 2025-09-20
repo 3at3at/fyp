@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import '../../../config/api_constants.dart';
 import 'package:http/http.dart' as http;
 import 'dart:convert';
 import 'package:url_launcher/url_launcher.dart';
@@ -28,12 +29,12 @@ class _EmergencyContactsScreenState extends State<EmergencyContactsScreen> {
   Future<void> _loadEmergencyContacts() async {
     try {
       final prefs = await SharedPreferences.getInstance();
-      final token = prefs.getString('token');
+      final token = prefs.getString('auth_token');
 
       if (token != null) {
         print('Token found: ${token.substring(0, 20)}...');
         final response = await http.get(
-          Uri.parse('http://192.168.10.60:8000/api/emergency-contacts'),
+          Uri.parse('${ApiConstants.baseUrl}/emergency-contacts'),
           headers: {
             'Authorization': 'Bearer $token',
             'Accept': 'application/json',
@@ -68,21 +69,36 @@ class _EmergencyContactsScreenState extends State<EmergencyContactsScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: const Color(0xFFF8F9FA),
+      backgroundColor:
+          Theme.of(context).brightness == Brightness.dark
+              ? const Color(0xFF121212)
+              : const Color(0xFFF8F9FA),
       appBar: AppBar(
-        backgroundColor: Colors.white,
+        backgroundColor:
+            Theme.of(context).brightness == Brightness.dark
+                ? const Color(0xFF1E1E1E)
+                : Colors.white,
         elevation: 0,
-        title: const Text(
+        title: Text(
           'Emergency Contacts',
           style: TextStyle(
-            color: Color(0xFF2C3E50),
+            color:
+                Theme.of(context).brightness == Brightness.dark
+                    ? Colors.white
+                    : const Color(0xFF2C3E50),
             fontSize: 20,
             fontWeight: FontWeight.w600,
           ),
         ),
         leading: IconButton(
           onPressed: () => Navigator.pop(context),
-          icon: const Icon(Icons.arrow_back, color: Color(0xFF2C3E50)),
+          icon: Icon(
+            Icons.arrow_back,
+            color:
+                Theme.of(context).brightness == Brightness.dark
+                    ? Colors.white
+                    : const Color(0xFF2C3E50),
+          ),
         ),
         actions: [
           IconButton(
@@ -130,7 +146,10 @@ class _EmergencyContactsScreenState extends State<EmergencyContactsScreen> {
           Text(
             'Error',
             style: TextStyle(
-              color: const Color(0xFF2C3E50),
+              color:
+                  Theme.of(context).brightness == Brightness.dark
+                      ? Colors.white
+                      : const Color(0xFF2C3E50),
               fontSize: 20,
               fontWeight: FontWeight.w600,
             ),
@@ -138,7 +157,13 @@ class _EmergencyContactsScreenState extends State<EmergencyContactsScreen> {
           const SizedBox(height: 8),
           Text(
             _error,
-            style: TextStyle(color: const Color(0xFF7F8C8D), fontSize: 14),
+            style: TextStyle(
+              color:
+                  Theme.of(context).brightness == Brightness.dark
+                      ? Colors.white.withOpacity(0.7)
+                      : const Color(0xFF7F8C8D),
+              fontSize: 14,
+            ),
             textAlign: TextAlign.center,
           ),
           const SizedBox(height: 24),
@@ -182,7 +207,10 @@ class _EmergencyContactsScreenState extends State<EmergencyContactsScreen> {
             Text(
               'No Emergency Contacts',
               style: TextStyle(
-                color: const Color(0xFF2C3E50),
+                color:
+                    Theme.of(context).brightness == Brightness.dark
+                        ? Colors.white
+                        : const Color(0xFF2C3E50),
                 fontSize: 20,
                 fontWeight: FontWeight.w600,
               ),
@@ -190,7 +218,13 @@ class _EmergencyContactsScreenState extends State<EmergencyContactsScreen> {
             const SizedBox(height: 8),
             Text(
               'Add emergency contacts for safety',
-              style: TextStyle(color: const Color(0xFF7F8C8D), fontSize: 14),
+              style: TextStyle(
+                color:
+                    Theme.of(context).brightness == Brightness.dark
+                        ? Colors.white.withOpacity(0.7)
+                        : const Color(0xFF7F8C8D),
+                fontSize: 14,
+              ),
               textAlign: TextAlign.center,
             ),
             const SizedBox(height: 24),
@@ -244,11 +278,17 @@ class _EmergencyContactsScreenState extends State<EmergencyContactsScreen> {
     return Container(
       margin: const EdgeInsets.only(bottom: 16),
       decoration: BoxDecoration(
-        color: Colors.white,
+        color:
+            Theme.of(context).brightness == Brightness.dark
+                ? const Color(0xFF1E1E1E)
+                : Colors.white,
         borderRadius: BorderRadius.circular(16),
         boxShadow: [
           BoxShadow(
-            color: const Color(0xFF2C3E50).withOpacity(0.08),
+            color:
+                Theme.of(context).brightness == Brightness.dark
+                    ? Colors.black.withOpacity(0.3)
+                    : const Color(0xFF2C3E50).withOpacity(0.08),
             blurRadius: 16,
             offset: const Offset(0, 4),
           ),
@@ -270,8 +310,11 @@ class _EmergencyContactsScreenState extends State<EmergencyContactsScreen> {
         ),
         title: Text(
           name,
-          style: const TextStyle(
-            color: Color(0xFF2C3E50),
+          style: TextStyle(
+            color:
+                Theme.of(context).brightness == Brightness.dark
+                    ? Colors.white
+                    : const Color(0xFF2C3E50),
             fontSize: 16,
             fontWeight: FontWeight.w600,
           ),
@@ -281,7 +324,13 @@ class _EmergencyContactsScreenState extends State<EmergencyContactsScreen> {
           children: [
             Text(
               phone,
-              style: const TextStyle(color: Color(0xFF7F8C8D), fontSize: 14),
+              style: TextStyle(
+                color:
+                    Theme.of(context).brightness == Brightness.dark
+                        ? Colors.white.withOpacity(0.7)
+                        : const Color(0xFF7F8C8D),
+                fontSize: 14,
+              ),
             ),
             Text(
               relationship,
@@ -319,7 +368,13 @@ class _EmergencyContactsScreenState extends State<EmergencyContactsScreen> {
             const SizedBox(width: 8),
             // More options menu
             PopupMenuButton<String>(
-              icon: const Icon(Icons.more_vert, color: Color(0xFF7F8C8D)),
+              icon: Icon(
+                Icons.more_vert,
+                color:
+                    Theme.of(context).brightness == Brightness.dark
+                        ? Colors.white.withOpacity(0.7)
+                        : const Color(0xFF7F8C8D),
+              ),
               onSelected: (value) {
                 print(
                   'Menu item selected: $value for contact: ${contact['id']}',
@@ -623,7 +678,7 @@ class _EmergencyContactsScreenState extends State<EmergencyContactsScreen> {
 
     try {
       final prefs = await SharedPreferences.getInstance();
-      final token = prefs.getString('token');
+      final token = prefs.getString('auth_token');
 
       if (token != null) {
         print('Adding contact with token: ${token.substring(0, 20)}...');
@@ -636,7 +691,7 @@ class _EmergencyContactsScreenState extends State<EmergencyContactsScreen> {
         print('Request body: $requestBody');
 
         final response = await http.post(
-          Uri.parse('http://192.168.10.60:8000/api/emergency-contacts'),
+          Uri.parse('${ApiConstants.baseUrl}/emergency-contacts'),
           headers: {
             'Authorization': 'Bearer $token',
             'Content-Type': 'application/json',
@@ -700,7 +755,7 @@ class _EmergencyContactsScreenState extends State<EmergencyContactsScreen> {
 
     try {
       final prefs = await SharedPreferences.getInstance();
-      final token = prefs.getString('token');
+      final token = prefs.getString('auth_token');
 
       if (token != null) {
         print('Updating contact with ID: $id');
@@ -715,10 +770,10 @@ class _EmergencyContactsScreenState extends State<EmergencyContactsScreen> {
         print('Update request body: $requestBody');
 
         print(
-          'Sending PUT request to: http://192.168.10.60:8000/api/emergency-contacts/$id',
+          'Sending PUT request to: ${ApiConstants.baseUrl}/emergency-contacts/$id',
         );
         final response = await http.put(
-          Uri.parse('http://192.168.10.60:8000/api/emergency-contacts/$id'),
+          Uri.parse('${ApiConstants.baseUrl}/emergency-contacts/$id'),
           headers: {
             'Authorization': 'Bearer $token',
             'Content-Type': 'application/json',
@@ -747,7 +802,7 @@ class _EmergencyContactsScreenState extends State<EmergencyContactsScreen> {
   Future<void> _deleteContact(dynamic id) async {
     try {
       final prefs = await SharedPreferences.getInstance();
-      final token = prefs.getString('token');
+      final token = prefs.getString('auth_token');
 
       if (token != null) {
         print('Deleting contact with ID: $id');
@@ -756,7 +811,7 @@ class _EmergencyContactsScreenState extends State<EmergencyContactsScreen> {
         // Test authentication first
         try {
           final authTestResponse = await http.get(
-            Uri.parse('http://192.168.10.60:8000/api/test-auth'),
+            Uri.parse('${ApiConstants.baseUrl}/test-auth'),
             headers: {
               'Authorization': 'Bearer $token',
               'Accept': 'application/json',
@@ -770,10 +825,10 @@ class _EmergencyContactsScreenState extends State<EmergencyContactsScreen> {
         }
 
         print(
-          'Sending DELETE request to: http://192.168.10.60:8000/api/emergency-contacts/$id',
+          'Sending DELETE request to: ${ApiConstants.baseUrl}/emergency-contacts/$id',
         );
         final response = await http.delete(
-          Uri.parse('http://192.168.10.60:8000/api/emergency-contacts/$id'),
+          Uri.parse('${ApiConstants.baseUrl}/emergency-contacts/$id'),
           headers: {
             'Authorization': 'Bearer $token',
             'Accept': 'application/json',
@@ -1143,7 +1198,7 @@ class _EmergencyContactsScreenState extends State<EmergencyContactsScreen> {
 
       // Test PUT
       final putResponse = await http.put(
-        Uri.parse('http://192.168.10.60:8000/api/test-put'),
+        Uri.parse('${ApiConstants.baseUrl}/test-put'),
         headers: {
           'Content-Type': 'application/json',
           'Accept': 'application/json',
@@ -1156,7 +1211,7 @@ class _EmergencyContactsScreenState extends State<EmergencyContactsScreen> {
 
       // Test DELETE
       final deleteResponse = await http.delete(
-        Uri.parse('http://192.168.10.60:8000/api/test-delete'),
+        Uri.parse('${ApiConstants.baseUrl}/test-delete'),
         headers: {'Accept': 'application/json'},
       );
       print(
@@ -1165,7 +1220,7 @@ class _EmergencyContactsScreenState extends State<EmergencyContactsScreen> {
 
       // Test emergency contacts routes
       final emergencyUpdateResponse = await http.put(
-        Uri.parse('http://192.168.10.60:8000/api/test-emergency-update/123'),
+        Uri.parse('${ApiConstants.baseUrl}/test-emergency-update/123'),
         headers: {
           'Content-Type': 'application/json',
           'Accept': 'application/json',
@@ -1177,7 +1232,7 @@ class _EmergencyContactsScreenState extends State<EmergencyContactsScreen> {
       );
 
       final emergencyDeleteResponse = await http.delete(
-        Uri.parse('http://192.168.10.60:8000/api/test-emergency-delete/123'),
+        Uri.parse('${ApiConstants.baseUrl}/test-emergency-delete/123'),
         headers: {'Accept': 'application/json'},
       );
       print(

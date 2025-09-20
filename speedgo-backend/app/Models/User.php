@@ -25,6 +25,7 @@ class User extends Authenticatable
     'password',
     'role',
     'otp',
+    'avatar',
     'latitude',
     'longitude',
     'fcm_token',

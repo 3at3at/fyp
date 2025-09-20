@@ -1,10 +1,47 @@
 import 'driver_location.dart';
 
+class DriverMotorcycle {
+  final String? brand;
+  final String? model;
+  final String? color;
+  final String? licensePlate;
+  final String? year;
+
+  DriverMotorcycle({
+    this.brand,
+    this.model,
+    this.color,
+    this.licensePlate,
+    this.year,
+  });
+
+  factory DriverMotorcycle.fromJson(Map<String, dynamic> json) {
+    return DriverMotorcycle(
+      brand: json['brand'],
+      model: json['model'],
+      color: json['color'],
+      licensePlate: json['license_plate'],
+      year: json['year'],
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return {
+      'brand': brand,
+      'model': model,
+      'color': color,
+      'license_plate': licensePlate,
+      'year': year,
+    };
+  }
+}
+
 class ActiveRide {
   final int rideId;
   final int driverId;
   final String driverName;
   final String driverPhone;
+  final DriverMotorcycle? driverMotorcycle;
   final String pickupLocation;
   final String dropoffLocation;
   final double? pickupLatitude;
@@ -20,6 +57,7 @@ class ActiveRide {
     required this.driverId,
     required this.driverName,
     required this.driverPhone,
+    this.driverMotorcycle,
     required this.pickupLocation,
     required this.dropoffLocation,
     this.pickupLatitude,
@@ -37,6 +75,9 @@ class ActiveRide {
       driverId: json['driver_id'] ?? 0,
       driverName: json['driver_name'] ?? '',
       driverPhone: json['driver_phone'] ?? '',
+      driverMotorcycle: json['driver_motorcycle'] != null 
+          ? DriverMotorcycle.fromJson(json['driver_motorcycle']) 
+          : null,
       pickupLocation: json['pickup_location'] ?? '',
       dropoffLocation: json['dropoff_location'] ?? '',
       pickupLatitude: json['pickup_latitude']?.toDouble(),
@@ -57,6 +98,7 @@ class ActiveRide {
       'driver_id': driverId,
       'driver_name': driverName,
       'driver_phone': driverPhone,
+      'driver_motorcycle': driverMotorcycle?.toJson(),
       'pickup_location': pickupLocation,
       'dropoff_location': dropoffLocation,
       'pickup_latitude': pickupLatitude,

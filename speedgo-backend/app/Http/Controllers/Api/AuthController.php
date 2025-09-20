@@ -321,11 +321,204 @@ public function driverLogin(Request $request)
         }
     }
 
+    public function logoutAll(Request $request)
+    {
+        try {
+            $user = $request->user();
+            if (method_exists($user, 'tokens')) {
+                $user->tokens()->delete();
+            }
+            return response()->json(['message' => 'Logged out from all devices']);
+        } catch (\Exception $e) {
+            Log::error('Logout all failed: ' . $e->getMessage());
+            return response()->json([
+                'status' => false,
+                'message' => 'Failed to logout from all devices',
+            ], 500);
+        }
+    }
 
+    /**
+     * Send password reset code to user's email
+     */
+    public function forgotPassword(Request $request)
+    {
+        try {
+            $request->validate([
+                'email' => 'required|email',
+            ]);
 
+            $user = User::where('email', $request->email)
+                        ->orderBy('created_at', 'desc')
+                        ->first();
 
+            if (!$user) {
+                return response()->json([
+                    'status' => false,
+                    'message' => 'User not found'
+                ], 404);
+            }
 
+            $resetCode = rand(1000, 9999);
+            $user->otp = $resetCode;
+            $user->save();
 
+            $emailOtpService = new \App\Services\EmailOtpService();
+            $emailOtpService->sendOtp($user->email, $resetCode, $user->name ?? 'User');
 
+            return response()->json([
+                'status' => true,
+                'message' => 'Password reset code sent to your email',
+            ]);
+        } catch (\Exception $e) {
+            Log::error('Forgot password failed: ' . $e->getMessage());
+            return response()->json([
+                'status' => false,
+                'message' => 'Server error',
+                'error' => $e->getMessage(),
+            ], 500);
+        }
+    }
 
+    /**
+     * Reset password using email + code
+     */
+    public function resetPassword(Request $request)
+    {
+        try {
+            $request->validate([
+                'email' => 'required|email',
+                'code' => 'required',
+                'password' => 'required|min:6|confirmed',
+            ]);
+
+            $user = User::where('email', $request->email)
+                        ->orderBy('created_at', 'desc')
+                        ->first();
+
+            if (!$user) {
+                return response()->json([
+                    'status' => false,
+                    'message' => 'User not found'
+                ], 404);
+            }
+
+            if ($user->otp != $request->code) {
+                return response()->json([
+                    'status' => false,
+                    'message' => 'Invalid or expired code'
+                ], 401);
+            }
+
+            $user->password = Hash::make($request->password);
+            $user->otp = null;
+            $user->save();
+
+            return response()->json([
+                'status' => true,
+                'message' => 'Password has been reset successfully',
+            ]);
+        } catch (\Exception $e) {
+            Log::error('Reset password failed: ' . $e->getMessage());
+            return response()->json([
+                'status' => false,
+                'message' => 'Server error',
+                'error' => $e->getMessage(),
+            ], 500);
+        }
+    }
+
+    /**
+     * Send password reset code by phone (uses registered email)
+     */
+    public function forgotPasswordByPhone(Request $request)
+    {
+        try {
+            $request->validate([
+                'phone' => 'required',
+            ]);
+
+            $user = User::where('phone', $request->phone)
+                        ->where('role', 'customer')
+                        ->orderBy('created_at', 'desc')
+                        ->first();
+
+            if (!$user) {
+                return response()->json([
+                    'status' => false,
+                    'message' => 'User not found'
+                ], 404);
+            }
+
+            if (!$user->email) {
+                return response()->json([
+                    'status' => false,
+                    'message' => 'No email registered for this account'
+                ], 400);
+            }
+
+            $resetCode = rand(1000, 9999);
+            $user->otp = $resetCode;
+            $user->save();
+
+            $emailOtpService = new \App\Services\EmailOtpService();
+            $emailOtpService->sendOtp($user->email, $resetCode, $user->name ?? 'User');
+
+            return response()->json([
+                'status' => true,
+                'message' => 'Password reset code sent to your registered email',
+                'email' => $user->email,
+            ]);
+        } catch (\Exception $e) {
+            Log::error('Forgot password by phone failed: ' . $e->getMessage());
+            return response()->json([
+                'status' => false,
+                'message' => 'Server error',
+                'error' => $e->getMessage(),
+            ], 500);
+        }
+    }
+
+    /**
+     * Verify reset code without changing password
+     */
+    public function verifyResetCode(Request $request)
+    {
+        try {
+            $request->validate([
+                'email' => 'required|email',
+                'code' => 'required',
+            ]);
+
+            $user = User::where('email', $request->email)
+                        ->orderBy('created_at', 'desc')
+                        ->first();
+
+            if (!$user) {
+                return response()->json([
+                    'status' => false,
+                    'message' => 'User not found'
+                ], 404);
+            }
+
+            if ($user->otp != $request->code) {
+                return response()->json([
+                    'status' => false,
+                    'message' => 'Invalid or expired code'
+                ], 401);
+            }
+
+            return response()->json([
+                'status' => true,
+                'message' => 'Code verified',
+            ]);
+        } catch (\Exception $e) {
+            Log::error('Verify reset code failed: ' . $e->getMessage());
+            return response()->json([
+                'status' => false,
+                'message' => 'Server error',
+                'error' => $e->getMessage(),
+            ], 500);
+        }
+    }
 }

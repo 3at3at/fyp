@@ -1,7 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import '../../../config/api_constants.dart';
 import 'package:http/http.dart' as http;
 import 'dart:convert';
+import 'package:image_picker/image_picker.dart';
+import 'package:permission_handler/permission_handler.dart';
 
 class EditProfileScreen extends StatefulWidget {
   const EditProfileScreen({super.key});
@@ -16,6 +19,7 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
   final _emailController = TextEditingController();
   bool _isLoading = true;
   bool _isSaving = false;
+  String? _avatarUrl;
 
   @override
   void initState() {
@@ -34,11 +38,11 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
   Future<void> _loadUserProfile() async {
     try {
       final prefs = await SharedPreferences.getInstance();
-      final token = prefs.getString('token');
-      
+      final token = prefs.getString('auth_token');
+
       if (token != null) {
         final response = await http.get(
-          Uri.parse('http://192.168.10.60:8000/api/customer'),
+          Uri.parse(ApiConstants.customerProfileUrl),
           headers: {
             'Authorization': 'Bearer $token',
             'Accept': 'application/json',
@@ -51,6 +55,7 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
             _nameController.text = data['name'] ?? '';
             _phoneController.text = data['phone'] ?? '';
             _emailController.text = data['email'] ?? '';
+            _avatarUrl = data['avatar']?.toString();
             _isLoading = false;
           });
         }
@@ -66,46 +71,61 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: const Color(0xFFF8F9FA),
+      backgroundColor:
+          Theme.of(context).brightness == Brightness.dark
+              ? const Color(0xFF121212)
+              : const Color(0xFFF8F9FA),
       appBar: AppBar(
-        backgroundColor: Colors.white,
+        backgroundColor:
+            Theme.of(context).brightness == Brightness.dark
+                ? const Color(0xFF1E1E1E)
+                : Colors.white,
         elevation: 0,
-        title: const Text(
+        title: Text(
           'Edit Profile',
           style: TextStyle(
-            color: Color(0xFF2C3E50),
+            color:
+                Theme.of(context).brightness == Brightness.dark
+                    ? Colors.white
+                    : const Color(0xFF2C3E50),
             fontSize: 20,
             fontWeight: FontWeight.w600,
           ),
         ),
         leading: IconButton(
           onPressed: () => Navigator.pop(context),
-          icon: const Icon(
+          icon: Icon(
             Icons.arrow_back,
-            color: Color(0xFF2C3E50),
+            color:
+                Theme.of(context).brightness == Brightness.dark
+                    ? Colors.white
+                    : const Color(0xFF2C3E50),
           ),
         ),
         actions: [
           if (!_isLoading)
             TextButton(
               onPressed: _isSaving ? null : _saveProfile,
-              child: _isSaving
-                ? const SizedBox(
-                    width: 16,
-                    height: 16,
-                    child: CircularProgressIndicator(
-                      strokeWidth: 2,
-                      valueColor: AlwaysStoppedAnimation<Color>(Color(0xFF3498DB)),
-                    ),
-                  )
-                : const Text(
-                    'Save',
-                    style: TextStyle(
-                      color: Color(0xFF3498DB),
-                      fontSize: 16,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
+              child:
+                  _isSaving
+                      ? const SizedBox(
+                        width: 16,
+                        height: 16,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                          valueColor: AlwaysStoppedAnimation<Color>(
+                            Color(0xFF3498DB),
+                          ),
+                        ),
+                      )
+                      : const Text(
+                        'Save',
+                        style: TextStyle(
+                          color: Color(0xFF3498DB),
+                          fontSize: 16,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
             ),
           const SizedBox(width: 8),
         ],
@@ -159,16 +179,22 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
                   offset: const Offset(0, 4),
                 ),
               ],
+              image:
+                  _avatarUrl != null && _avatarUrl!.isNotEmpty
+                      ? DecorationImage(
+                        image: NetworkImage(_avatarUrl!),
+                        fit: BoxFit.cover,
+                      )
+                      : null,
             ),
-            child: const Icon(
-              Icons.person,
-              size: 60,
-              color: Colors.white,
-            ),
+            child:
+                _avatarUrl == null
+                    ? const Icon(Icons.person, size: 60, color: Colors.white)
+                    : null,
           ),
           const SizedBox(height: 16),
           TextButton(
-            onPressed: () => _showComingSoon(),
+            onPressed: _pickAndUploadAvatar,
             child: const Text(
               'Change Photo',
               style: TextStyle(
@@ -186,7 +212,10 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
   Widget _buildFormSection() {
     return Container(
       decoration: BoxDecoration(
-        color: Colors.white,
+        color:
+            Theme.of(context).brightness == Brightness.dark
+                ? const Color(0xFF1E1E1E)
+                : Colors.white,
         borderRadius: BorderRadius.circular(16),
         boxShadow: [
           BoxShadow(
@@ -201,10 +230,13 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Text(
+            Text(
               'Personal Information',
               style: TextStyle(
-                color: Color(0xFF2C3E50),
+                color:
+                    Theme.of(context).brightness == Brightness.dark
+                        ? Colors.white
+                        : const Color(0xFF2C3E50),
                 fontSize: 18,
                 fontWeight: FontWeight.w600,
               ),
@@ -258,8 +290,11 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
       children: [
         Text(
           label,
-          style: const TextStyle(
-            color: Color(0xFF2C3E50),
+          style: TextStyle(
+            color:
+                Theme.of(context).brightness == Brightness.dark
+                    ? Colors.white
+                    : const Color(0xFF2C3E50),
             fontSize: 14,
             fontWeight: FontWeight.w600,
           ),
@@ -267,15 +302,28 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
         const SizedBox(height: 8),
         Container(
           decoration: BoxDecoration(
-            color: enabled ? Colors.white : const Color(0xFFF8F9FA),
+            color:
+                enabled
+                    ? (Theme.of(context).brightness == Brightness.dark
+                        ? const Color(0xFF2C2C2C)
+                        : Colors.white)
+                    : (Theme.of(context).brightness == Brightness.dark
+                        ? const Color(0xFF1A1A1A)
+                        : const Color(0xFFF8F9FA)),
             borderRadius: BorderRadius.circular(12),
             border: Border.all(
-              color: const Color(0xFFE0E0E0),
+              color:
+                  Theme.of(context).brightness == Brightness.dark
+                      ? const Color(0xFF404040)
+                      : const Color(0xFFE0E0E0),
               width: 1,
             ),
             boxShadow: [
               BoxShadow(
-                color: const Color(0xFF2C3E50).withOpacity(0.05),
+                color:
+                    Theme.of(context).brightness == Brightness.dark
+                        ? Colors.black.withOpacity(0.2)
+                        : const Color(0xFF2C3E50).withOpacity(0.05),
                 blurRadius: 10,
                 offset: const Offset(0, 2),
               ),
@@ -286,21 +334,27 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
             keyboardType: keyboardType,
             enabled: enabled,
             style: TextStyle(
-              color: enabled ? const Color(0xFF2C3E50) : const Color(0xFF7F8C8D),
+              color:
+                  enabled
+                      ? (Theme.of(context).brightness == Brightness.dark
+                          ? Colors.white
+                          : const Color(0xFF2C3E50))
+                      : (Theme.of(context).brightness == Brightness.dark
+                          ? Colors.white.withOpacity(0.6)
+                          : const Color(0xFF7F8C8D)),
               fontSize: 16,
               fontWeight: FontWeight.w500,
             ),
             decoration: InputDecoration(
               hintText: hint,
               hintStyle: TextStyle(
-                color: const Color(0xFF7F8C8D),
+                color:
+                    Theme.of(context).brightness == Brightness.dark
+                        ? Colors.white.withOpacity(0.6)
+                        : const Color(0xFF7F8C8D),
                 fontSize: 16,
               ),
-              prefixIcon: Icon(
-                icon,
-                color: const Color(0xFF3498DB),
-                size: 22,
-              ),
+              prefixIcon: Icon(icon, color: const Color(0xFF3498DB), size: 22),
               border: InputBorder.none,
               contentPadding: const EdgeInsets.symmetric(
                 horizontal: 20,
@@ -325,11 +379,11 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
 
     try {
       final prefs = await SharedPreferences.getInstance();
-      final token = prefs.getString('token');
-      
+      final token = prefs.getString('auth_token');
+
       if (token != null) {
         final response = await http.put(
-          Uri.parse('http://192.168.10.60:8000/api/customer/update'),
+          Uri.parse('${ApiConstants.customerUrl}/update'),
           headers: {
             'Authorization': 'Bearer $token',
             'Content-Type': 'application/json',
@@ -364,9 +418,7 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
         content: Text(message),
         backgroundColor: const Color(0xFF27AE60),
         behavior: SnackBarBehavior.floating,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(10),
-        ),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
       ),
     );
   }
@@ -377,23 +429,90 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
         content: Text(message),
         backgroundColor: const Color(0xFFE74C3C),
         behavior: SnackBarBehavior.floating,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(10),
-        ),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
       ),
     );
   }
 
-  void _showComingSoon() {
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: const Text('Profile picture upload coming soon!'),
-        backgroundColor: const Color(0xFF3498DB),
-        behavior: SnackBarBehavior.floating,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(10),
-        ),
-      ),
-    );
+  //
+
+  Future<void> _pickAndUploadAvatar() async {
+    try {
+      if (Theme.of(context).platform == TargetPlatform.android) {
+        final photos = await Permission.photos.request();
+        if (!photos.isGranted) {
+          final storage = await Permission.storage.request();
+          if (!storage.isGranted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              const SnackBar(
+                content: Text(
+                  'Permission denied. Enable Photos permission in Settings.',
+                ),
+              ),
+            );
+            return;
+          }
+        }
+      }
+
+      final picker = ImagePicker();
+      final picked = await picker.pickImage(
+        source: ImageSource.gallery,
+        maxWidth: 1200,
+        imageQuality: 85,
+      );
+      if (picked == null) return;
+
+      final prefs = await SharedPreferences.getInstance();
+      final token = prefs.getString('auth_token');
+      if (token == null) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Not authenticated. Please log in.')),
+        );
+        return;
+      }
+
+      final request = http.MultipartRequest(
+        'POST',
+        Uri.parse(ApiConstants.customerAvatarUploadUrl),
+      );
+      request.headers['Authorization'] = 'Bearer $token';
+      request.headers['Accept'] = 'application/json';
+      request.files.add(
+        await http.MultipartFile.fromPath('avatar', picked.path),
+      );
+
+      final streamed = await request.send();
+      final resp = await http.Response.fromStream(streamed);
+      if (resp.statusCode == 200) {
+        final data = jsonDecode(resp.body);
+        final String newUrl = data['avatar']?.toString() ?? '';
+        setState(() {
+          _avatarUrl = newUrl.isNotEmpty ? newUrl : _avatarUrl;
+        });
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Profile photo updated'),
+            backgroundColor: Color(0xFF27AE60),
+          ),
+        );
+      } else {
+        String message = 'Failed to upload photo (${resp.statusCode})';
+        try {
+          final data = jsonDecode(resp.body);
+          if (data is Map) {
+            if (data['message'] != null) message = data['message'];
+            if (data['errors'] != null) message = data['errors'].toString();
+          }
+        } catch (_) {}
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(message), backgroundColor: Colors.red),
+        );
+      }
+    } catch (e) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Error: $e'), backgroundColor: Colors.red),
+      );
+    }
   }
 }
