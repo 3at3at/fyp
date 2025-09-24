@@ -145,11 +145,23 @@ class CustomerController extends Controller
     {
         $customer = Auth::user();
         
-        $rides = Ride::where('customer_id', $customer->id)
+        $perPage = (int) $request->input('per_page', 20);
+        if ($perPage < 5) $perPage = 5;
+        if ($perPage > 50) $perPage = 50;
+
+        $query = Ride::where('customer_id', $customer->id)
+            ->select([
+                'id', 'customer_id', 'driver_id', 'pickup_location', 'dropoff_location',
+                'status', 'fare', 'ai_fare', 'base_fare', 'final_fare', 'fare_factors',
+                'fare_confidence', 'completed_at', 'created_at', 'scheduled_at',
+                'pickup_latitude', 'pickup_longitude', 'destination_latitude', 'destination_longitude'
+            ])
             ->with(['driver:id,name,phone,motorcycle_brand,motorcycle_model,motorcycle_color,license_plate,motorcycle_year'])
-            ->orderBy('created_at', 'desc')
-            ->get()
-            ->map(function ($ride) {
+            ->orderBy('created_at', 'desc');
+
+        if ($request->has('page') || $request->has('per_page')) {
+            $paginator = $query->paginate($perPage);
+            $rides = collect($paginator->items())->map(function ($ride) {
                 return [
                     'id' => $ride->id,
                     'pickup_location' => $ride->pickup_location,
@@ -165,6 +177,10 @@ class CustomerController extends Controller
                     'completed_at' => $ride->completed_at,
                     'created_at' => $ride->created_at,
                     'scheduled_at' => $ride->scheduled_at,
+                    'pickup_latitude' => $ride->pickup_latitude,
+                    'pickup_longitude' => $ride->pickup_longitude,
+                    'destination_latitude' => $ride->destination_latitude,
+                    'destination_longitude' => $ride->destination_longitude,
                     'driver' => $ride->driver && $ride->driver->id ? [
                         'id' => $ride->driver->id,
                         'name' => $ride->driver->name ?? 'Unknown Driver',
@@ -179,6 +195,53 @@ class CustomerController extends Controller
                     ] : null,
                 ];
             });
+
+            return response()->json([
+                'rides' => $rides,
+                'pagination' => [
+                    'current_page' => $paginator->currentPage(),
+                    'per_page' => $paginator->perPage(),
+                    'total' => $paginator->total(),
+                    'last_page' => $paginator->lastPage(),
+                    'has_more' => $paginator->hasMorePages(),
+                ]
+            ]);
+        }
+
+        $rides = $query->get()->map(function ($ride) {
+            return [
+                'id' => $ride->id,
+                'pickup_location' => $ride->pickup_location,
+                'dropoff_location' => $ride->dropoff_location,
+                'status' => $ride->status,
+                'fare' => $ride->fare ?? 0.0,
+                'ai_fare' => $ride->ai_fare,
+                'base_fare' => $ride->base_fare,
+                'final_fare' => $ride->final_fare,
+                'fare_factors' => $ride->fare_factors,
+                'fare_confidence' => $ride->fare_confidence,
+                'fare_calculated_at' => $ride->fare_calculated_at,
+                'completed_at' => $ride->completed_at,
+                'created_at' => $ride->created_at,
+                'scheduled_at' => $ride->scheduled_at,
+                'pickup_latitude' => $ride->pickup_latitude,
+                'pickup_longitude' => $ride->pickup_longitude,
+                'destination_latitude' => $ride->destination_latitude,
+                'destination_longitude' => $ride->destination_longitude,
+                'driver' => $ride->driver && $ride->driver->id ? [
+                    'id' => $ride->driver->id,
+                    'name' => $ride->driver->name ?? 'Unknown Driver',
+                    'phone' => $ride->driver->phone ?? 'N/A',
+                    'motorcycle' => [
+                        'brand' => $ride->driver->motorcycle_brand,
+                        'model' => $ride->driver->motorcycle_model,
+                        'color' => $ride->driver->motorcycle_color,
+                        'license_plate' => $ride->driver->license_plate,
+                        'year' => $ride->driver->motorcycle_year,
+                    ],
+                ] : null,
+            ];
+        });
 
         return response()->json([
             'rides' => $rides
@@ -216,10 +279,17 @@ class CustomerController extends Controller
         
         \Log::info('Getting emergency contacts for user: ' . $customer->id);
         
-        $contacts = emergency_contacts::where('user_id', $customer->id)
-            ->orderBy('created_at', 'desc')
-            ->get()
-            ->map(function ($contact) {
+        $perPage = (int) $request->input('per_page', 50);
+        if ($perPage < 5) $perPage = 5;
+        if ($perPage > 100) $perPage = 100;
+
+        $query = emergency_contacts::where('user_id', $customer->id)
+            ->select(['id', 'name', 'phone', 'relationship', 'created_at'])
+            ->orderBy('created_at', 'desc');
+
+        if ($request->has('page') || $request->has('per_page')) {
+            $paginator = $query->paginate($perPage);
+            $contacts = collect($paginator->items())->map(function ($contact) {
                 return [
                     'id' => $contact->id,
                     'name' => $contact->name,
@@ -228,6 +298,30 @@ class CustomerController extends Controller
                     'created_at' => $contact->created_at,
                 ];
             });
+
+            \Log::info('Found (page) ' . $contacts->count() . ' contacts');
+
+            return response()->json([
+                'contacts' => $contacts,
+                'pagination' => [
+                    'current_page' => $paginator->currentPage(),
+                    'per_page' => $paginator->perPage(),
+                    'total' => $paginator->total(),
+                    'last_page' => $paginator->lastPage(),
+                    'has_more' => $paginator->hasMorePages(),
+                ]
+            ]);
+        }
+
+        $contacts = $query->get()->map(function ($contact) {
+            return [
+                'id' => $contact->id,
+                'name' => $contact->name,
+                'phone' => $contact->phone,
+                'relationship' => $contact->relationship ?? 'Contact',
+                'created_at' => $contact->created_at,
+            ];
+        });
 
         \Log::info('Found ' . $contacts->count() . ' contacts');
 

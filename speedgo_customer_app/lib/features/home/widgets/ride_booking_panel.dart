@@ -338,6 +338,7 @@ class _RideBookingPanelState extends State<RideBookingPanel> {
           pickup: pickupLatLng,
           dropoff: dropoffLatLng,
           rideTime: _scheduledTime ?? DateTime.now(),
+          selectedRoute: _selectedRoute,
           onFareCalculated: () {
             // Optional: Handle when fare is calculated
           },

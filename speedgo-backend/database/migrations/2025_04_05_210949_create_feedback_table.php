@@ -13,7 +13,15 @@ return new class extends Migration
     {
         Schema::create('feedback', function (Blueprint $table) {
             $table->id();
+            $table->unsignedBigInteger('user_id');
+            $table->unsignedBigInteger('ride_id');
+            $table->unsignedTinyInteger('rating'); // 1..5
+            $table->string('comment', 500)->nullable();
             $table->timestamps();
+
+            $table->foreign('user_id')->references('id')->on('users')->onDelete('cascade');
+            $table->foreign('ride_id')->references('id')->on('rides')->onDelete('cascade');
+            $table->index(['ride_id']);
         });
     }
 

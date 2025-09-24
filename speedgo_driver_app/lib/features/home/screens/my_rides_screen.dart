@@ -9,6 +9,9 @@ import '../../chat/screens/driver_chat_screen.dart';
 import '../../notifications/services/notification_service.dart';
 import '../../../config/api_constants.dart';
 import '../../../services/api_client.dart';
+import '../../../services/stats_events.dart';
+import '../../../services/availability_service.dart';
+import '../../../l10n/app_localizations.dart';
 
 class MyRidesScreen extends StatefulWidget {
   const MyRidesScreen({super.key});
@@ -123,11 +126,13 @@ class _MyRidesScreenState extends State<MyRidesScreen> {
     // OPTIMIZATION: Reduced polling frequency and added smart polling
     _pollingTimer = Timer.periodic(const Duration(seconds: 15), (timer) {
       if (mounted) {
-        _checkForRideStatusChanges();
-        // Also refresh rides list periodically if not already fetching
-        if (!_isFetchingRides) {
-          _fetchRides();
-        }
+        AvailabilityService.isAvailable().then((on) {
+          if (!on) return; // Skip when offline
+          _checkForRideStatusChanges();
+          if (!_isFetchingRides) {
+            _fetchRides();
+          }
+        });
       }
     });
 
@@ -162,7 +167,7 @@ class _MyRidesScreenState extends State<MyRidesScreen> {
               'Accept': 'application/json',
             },
           )
-          .timeout(const Duration(seconds: 15));
+          .timeout(const Duration(seconds: 25));
 
       print('🚗 Driver: Rides response status: ${response.statusCode}');
       print('🚗 Driver: Rides response body: ${response.body}');
@@ -284,6 +289,15 @@ class _MyRidesScreenState extends State<MyRidesScreen> {
   }
 
   Future<void> _fetchRides() async {
+    if (!await AvailabilityService.isAvailable()) {
+      // When offline, keep existing list but stop loading indicator
+      if (mounted) {
+        setState(() {
+          _loading = false;
+        });
+      }
+      return;
+    }
     if (_isFetchingRides) return;
     _isFetchingRides = true;
     if (mounted) {
@@ -333,7 +347,7 @@ class _MyRidesScreenState extends State<MyRidesScreen> {
         );
         final response = await ApiClient.get(
           ApiConstants.driverRidesUrl,
-          timeout: const Duration(seconds: 15),
+          timeout: const Duration(seconds: 25),
         );
 
         print('🚗 Driver: Rides response status: ${response.statusCode}');
@@ -548,9 +562,9 @@ class _MyRidesScreenState extends State<MyRidesScreen> {
           size: 20,
         ),
       ),
-      title: const Text(
-        'My Rides',
-        style: TextStyle(
+      title: Text(
+        AppLocalizations.of(context).t('my_rides_title'),
+        style: const TextStyle(
           color: Color(0xFF2C3E50),
           fontSize: 20,
           fontWeight: FontWeight.w600,
@@ -567,17 +581,17 @@ class _MyRidesScreenState extends State<MyRidesScreen> {
   }
 
   Widget _buildLoadingState() {
-    return const Center(
+    return Center(
       child: Column(
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
-          CircularProgressIndicator(
+          const CircularProgressIndicator(
             valueColor: AlwaysStoppedAnimation<Color>(Color(0xFF3498DB)),
           ),
-          SizedBox(height: 16),
+          const SizedBox(height: 16),
           Text(
-            'Loading your rides...',
-            style: TextStyle(color: Color(0xFF7F8C8D), fontSize: 16),
+            AppLocalizations.of(context).t('loading_your_rides'),
+            style: const TextStyle(color: Color(0xFF7F8C8D), fontSize: 16),
           ),
         ],
       ),
@@ -678,9 +692,9 @@ class _MyRidesScreenState extends State<MyRidesScreen> {
                 ),
               ),
               const SizedBox(height: 20),
-              const Text(
-                'No Active Rides',
-                style: TextStyle(
+              Text(
+                AppLocalizations.of(context).t('no_active_rides'),
+                style: const TextStyle(
                   color: Color(0xFF2C3E50),
                   fontSize: 20,
                   fontWeight: FontWeight.w600,
@@ -1326,6 +1340,11 @@ class _MyRidesScreenState extends State<MyRidesScreen> {
                 return false;
               });
             });
+
+            // Notify home screen to refresh stats immediately on completion
+            if (status == 'completed') {
+              StatsEvents.notifyChanged();
+            }
           } else {
             // Optimistically update status locally, then refresh in background
             setState(() {

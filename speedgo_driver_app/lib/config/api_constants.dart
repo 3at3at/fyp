@@ -1,6 +1,6 @@
 class ApiConstants {
   // Base URL for the backend API
-  static const String baseUrl = 'http://192.168.10.60:8000/api';
+  static const String baseUrl = 'http://192.168.10.52:8000/api';
 
   // Alternative URLs for different environments
   static const String localhostUrl = 'http://localhost:8000/api';
@@ -28,6 +28,9 @@ class ApiConstants {
   static String get driverRidesUrl => '$driverUrl/rides';
   static String get driverRideRequestsUrl => '$driverUrl/ride-requests';
   static String get driverRideHistoryUrl => '$driverUrl/ride-history';
+  static String get driverStatsUrl => '$driverUrl/stats';
+  static String get driverProfileUrl => '$driverUrl/profile';
+  static String get driverAvatarUrl => '$driverUrl/profile/avatar';
   static String get gpsUpdateLocationUrl => '$gpsUrl/update-location';
   static String get gpsDriverLocationUrl => '$gpsUrl/driver-location';
   static String get chatMessagesUrl => '$chatUrl/messages';

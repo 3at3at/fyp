@@ -9,6 +9,7 @@ use Illuminate\Support\Facades\Validator;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\DB;
 class RideController extends Controller
 {
     public function bookRide(Request $request)
@@ -625,11 +626,55 @@ $data = $response->json();
                     'status' => $ride->status,
                     'vehicle_type' => $ride->vehicle_type,
                     'payment_method' => $ride->payment_method,
+                    // expose fares so mobile app can compute earnings
+                    'fare' => $ride->fare,
+                    'ai_fare' => $ride->ai_fare,
+                    'base_fare' => $ride->base_fare,
+                    'final_fare' => $ride->final_fare,
                     'scheduled_at' => $ride->scheduled_at,
                     'created_at' => $ride->created_at,
                 ];
             });
         return response()->json(['rides' => $rides]);
+    }
+
+    /**
+     * Get driver stats including today's completed rides and earnings
+     */
+    public function getDriverStats(Request $request)
+    {
+        $driverId = Auth::id();
+
+        // Use app timezone to define today's window, ensure server and client agree
+        $startOfToday = now()->startOfDay();
+        $endOfToday = now()->endOfDay();
+
+        // Today's metrics
+        $todayRides = Ride::where('driver_id', $driverId)
+            ->where('status', 'completed')
+            ->whereBetween('completed_at', [$startOfToday, $endOfToday])
+            ->count();
+
+        $todayEarnings = Ride::where('driver_id', $driverId)
+            ->where('status', 'completed')
+            ->whereBetween('completed_at', [$startOfToday, $endOfToday])
+            ->sum(DB::raw('COALESCE(final_fare, fare, ai_fare, 0)'));
+
+        // Totals
+        $totalCompleted = Ride::where('driver_id', $driverId)
+            ->where('status', 'completed')
+            ->count();
+
+        $totalEarned = Ride::where('driver_id', $driverId)
+            ->where('status', 'completed')
+            ->sum(DB::raw('COALESCE(final_fare, fare, ai_fare, 0)'));
+
+        return response()->json([
+            'today_rides' => $todayRides,
+            'today_earnings' => (float) $todayEarnings,
+            'completed_rides' => $totalCompleted,
+            'total_earned' => (float) $totalEarned,
+        ]);
     }
 
     // Update the status of a ride assigned to the driver
@@ -690,6 +735,10 @@ $data = $response->json();
             // Set completion timestamp when ride is completed
             if ($request->status === 'completed') {
                 $ride->completed_at = now();
+                // Ensure final fare is set when completing
+                if (empty($ride->final_fare)) {
+                    $ride->final_fare = $ride->final_fare ?? $ride->ai_fare ?? $ride->base_fare ?? $ride->fare ?? 0;
+                }
             }
             
             $ride->save();
@@ -744,6 +793,11 @@ $data = $response->json();
                 'completed_at' => $ride->completed_at,
                 'payment_method' => $ride->payment_method ?? 'cash',
                 'payment_status' => $ride->payment_status ?? null,
+                // expose fares
+                'fare' => $ride->fare,
+                'ai_fare' => $ride->ai_fare,
+                'base_fare' => $ride->base_fare,
+                'final_fare' => $ride->final_fare,
             ]);
         } catch (\Exception $e) {
             \Log::error('getRideById error: ' . $e->getMessage());

@@ -4,6 +4,9 @@ import 'dart:convert';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 import '../../../services/geocoding_service.dart';
+import 'package:url_launcher/url_launcher.dart';
+import '../../../services/availability_service.dart';
+import '../../../l10n/app_localizations.dart';
 import '../../../config/api_constants.dart';
 
 class RideRequestsScreen extends StatefulWidget {
@@ -106,7 +109,10 @@ class _RideRequestsScreenState extends State<RideRequestsScreen> {
     // OPTIMIZATION: Reduced aggressive polling from 2s to 10s for better performance
     _pollingTimer = Timer.periodic(const Duration(seconds: 10), (timer) {
       if (mounted && !_isCheckingRideRequests) {
-        _checkForRideRequestChanges();
+        AvailabilityService.isAvailable().then((on) {
+          if (!on) return; // Skip when offline
+          _checkForRideRequestChanges();
+        });
       }
     });
   }
@@ -135,7 +141,7 @@ class _RideRequestsScreenState extends State<RideRequestsScreen> {
               'Accept': 'application/json',
             },
           )
-          .timeout(const Duration(seconds: 12));
+          .timeout(const Duration(seconds: 20));
 
       if (response.statusCode == 200) {
         final data = jsonDecode(response.body);
@@ -176,6 +182,15 @@ class _RideRequestsScreenState extends State<RideRequestsScreen> {
   }
 
   Future<void> fetchRideRequests() async {
+    if (!await AvailabilityService.isAvailable()) {
+      if (mounted) {
+        setState(() {
+          _loading = false;
+          _message = 'You are offline. Switch online to see ride requests';
+        });
+      }
+      return;
+    }
     if (mounted) {
       setState(() {
         _loading = true;
@@ -201,7 +216,7 @@ class _RideRequestsScreenState extends State<RideRequestsScreen> {
               'Accept': 'application/json',
             },
           )
-          .timeout(const Duration(seconds: 12));
+          .timeout(const Duration(seconds: 20));
 
       if (response.statusCode == 200) {
         final data = jsonDecode(response.body);
@@ -292,17 +307,17 @@ class _RideRequestsScreenState extends State<RideRequestsScreen> {
   }
 
   Widget _buildLoadingState() {
-    return const Center(
+    return Center(
       child: Column(
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
-          CircularProgressIndicator(
+          const CircularProgressIndicator(
             valueColor: AlwaysStoppedAnimation<Color>(Color(0xFF3498DB)),
           ),
-          SizedBox(height: 16),
+          const SizedBox(height: 16),
           Text(
-            'Loading ride requests...',
-            style: TextStyle(color: Color(0xFF7F8C8D), fontSize: 16),
+            AppLocalizations.of(context).t('loading_ride_requests'),
+            style: const TextStyle(color: Color(0xFF7F8C8D), fontSize: 16),
           ),
         ],
       ),
@@ -527,7 +542,9 @@ class _RideRequestsScreenState extends State<RideRequestsScreen> {
               ),
               const SizedBox(height: 20),
               Text(
-                _message,
+                _message.isEmpty
+                    ? AppLocalizations.of(context).t('you_are_offline')
+                    : _message,
                 style: const TextStyle(
                   color: Color(0xFF7F8C8D),
                   fontSize: 16,
@@ -642,7 +659,7 @@ class _RideRequestsScreenState extends State<RideRequestsScreen> {
                 // Location details
                 _buildLocationRow(
                   icon: Icons.location_on,
-                  label: 'Pickup',
+                  label: AppLocalizations.of(context).t('pickup'),
                   location: _getCachedLocation(
                     ride['pickup_location'] ?? 'Unknown',
                     pickupLat,
@@ -653,7 +670,7 @@ class _RideRequestsScreenState extends State<RideRequestsScreen> {
                 const SizedBox(height: 8),
                 _buildLocationRow(
                   icon: Icons.location_off,
-                  label: 'Dropoff',
+                  label: AppLocalizations.of(context).t('dropoff'),
                   location: _getCachedLocation(
                     ride['dropoff_location'] ?? 'Unknown',
                     dropoffLat,
@@ -665,7 +682,7 @@ class _RideRequestsScreenState extends State<RideRequestsScreen> {
                   const SizedBox(height: 8),
                   _buildLocationRow(
                     icon: Icons.access_time,
-                    label: 'Scheduled',
+                    label: AppLocalizations.of(context).t('scheduled'),
                     location: _formatTime(ride['scheduled_at']),
                     color: const Color(0xFFF39C12),
                   ),
@@ -677,7 +694,12 @@ class _RideRequestsScreenState extends State<RideRequestsScreen> {
                   children: [
                     Expanded(
                       child: _buildActionButton(
-                        title: isScheduled ? 'Accept Scheduled' : 'Accept',
+                        title:
+                            isScheduled
+                                ? AppLocalizations.of(
+                                  context,
+                                ).t('accept_scheduled')
+                                : AppLocalizations.of(context).t('accept'),
                         icon: Icons.check,
                         onTap:
                             _canAcceptRides
@@ -690,7 +712,7 @@ class _RideRequestsScreenState extends State<RideRequestsScreen> {
                     const SizedBox(width: 12),
                     Expanded(
                       child: _buildActionButton(
-                        title: 'Reject',
+                        title: AppLocalizations.of(context).t('reject'),
                         icon: Icons.close,
                         onTap: () => _rejectRide(ride['id']),
                         isEnabled: true,
@@ -698,6 +720,34 @@ class _RideRequestsScreenState extends State<RideRequestsScreen> {
                       ),
                     ),
                   ],
+                ),
+                const SizedBox(height: 12),
+                SizedBox(
+                  width: double.infinity,
+                  height: 45,
+                  child: _buildActionButton(
+                    title: AppLocalizations.of(context).t('view_on_map'),
+                    icon: Icons.map,
+                    onTap:
+                        () => _openInGoogleMaps(
+                          pickupLat,
+                          pickupLng,
+                          dropoffLat,
+                          dropoffLng,
+                          _getCachedLocation(
+                            ride['pickup_location'] ?? 'Pickup',
+                            pickupLat,
+                            pickupLng,
+                          ),
+                          _getCachedLocation(
+                            ride['dropoff_location'] ?? 'Dropoff',
+                            dropoffLat,
+                            dropoffLng,
+                          ),
+                        ),
+                    isEnabled: true,
+                    color: const Color(0xFF3498DB),
+                  ),
                 ),
               ],
             ),
@@ -976,5 +1026,71 @@ class _RideRequestsScreenState extends State<RideRequestsScreen> {
         );
       }
     }
+  }
+
+  Future<void> _openInGoogleMaps(
+    dynamic pickupLat,
+    dynamic pickupLng,
+    dynamic dropoffLat,
+    dynamic dropoffLng,
+    String pickupAddress,
+    String dropoffAddress,
+  ) async {
+    String url;
+    final bool hasPickupCoords = pickupLat != null && pickupLng != null;
+    final bool hasDropoffCoords = dropoffLat != null && dropoffLng != null;
+
+    if (hasPickupCoords && hasDropoffCoords) {
+      final double sLat =
+          pickupLat is String ? double.parse(pickupLat) : pickupLat.toDouble();
+      final double sLng =
+          pickupLng is String ? double.parse(pickupLng) : pickupLng.toDouble();
+      final double dLat =
+          dropoffLat is String
+              ? double.parse(dropoffLat)
+              : dropoffLat.toDouble();
+      final double dLng =
+          dropoffLng is String
+              ? double.parse(dropoffLng)
+              : dropoffLng.toDouble();
+      url =
+          'https://www.google.com/maps/dir/?api=1&origin=' +
+          Uri.encodeComponent(sLat.toString() + ',' + sLng.toString()) +
+          '&destination=' +
+          Uri.encodeComponent(dLat.toString() + ',' + dLng.toString()) +
+          '&travelmode=driving';
+    } else {
+      url =
+          'https://www.google.com/maps/dir/?api=1&origin=' +
+          Uri.encodeComponent(pickupAddress) +
+          '&destination=' +
+          Uri.encodeComponent(dropoffAddress) +
+          '&travelmode=driving';
+    }
+
+    // Prefer Google Maps app if installed using the comgooglemaps scheme
+    final Uri gmUri = Uri.parse(
+      url.replaceFirst('https://www.google.com/maps', 'comgooglemaps://maps'),
+    );
+    try {
+      if (await canLaunchUrl(gmUri)) {
+        await launchUrl(gmUri, mode: LaunchMode.externalApplication);
+        return;
+      }
+    } catch (_) {}
+
+    // Fallback to https URL (browser)
+    final Uri uri = Uri.parse(url);
+    try {
+      if (await canLaunchUrl(uri)) {
+        await launchUrl(uri, mode: LaunchMode.externalApplication);
+        return;
+      }
+    } catch (_) {}
+
+    if (!mounted) return;
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(const SnackBar(content: Text('Could not open Google Maps')));
   }
 }

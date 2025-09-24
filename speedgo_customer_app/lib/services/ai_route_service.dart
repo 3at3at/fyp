@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:async';
 import 'dart:math';
 import 'package:http/http.dart' as http;
 import 'package:google_maps_flutter/google_maps_flutter.dart';
@@ -16,16 +17,16 @@ class AIRouteService {
     try {
       // Get multiple route alternatives
       final routes = await _getRouteAlternatives(pickup, dropoff);
-      
+
       // Analyze each route
       final analyzedRoutes = await _analyzeRoutes(routes, preference);
-      
+
       // Sort routes by preference
       final sortedRoutes = _sortRoutesByPreference(analyzedRoutes, preference);
-      
+
       // Get recommended route
       final recommendedRoute = sortedRoutes.first;
-      
+
       return {
         'routes': sortedRoutes,
         'recommended_route': recommendedRoute,
@@ -44,17 +45,19 @@ class AIRouteService {
     LatLng dropoff,
   ) async {
     try {
-      final response = await http.get(
-        Uri.parse(
-          'https://maps.googleapis.com/maps/api/directions/json?'
-          'origin=${pickup.latitude},${pickup.longitude}'
-          '&destination=${dropoff.latitude},${dropoff.longitude}'
-          '&alternatives=true'
-          '&key=$googleApiKey'
-          '&departure_time=now'
-          '&traffic_model=best_guess',
-        ),
-      );
+      final response = await http
+          .get(
+            Uri.parse(
+              'https://maps.googleapis.com/maps/api/directions/json?'
+              'origin=${pickup.latitude},${pickup.longitude}'
+              '&destination=${dropoff.latitude},${dropoff.longitude}'
+              '&alternatives=true'
+              '&key=$googleApiKey'
+              '&departure_time=now'
+              '&traffic_model=best_guess',
+            ),
+          )
+          .timeout(const Duration(seconds: 6));
 
       if (response.statusCode == 200) {
         final data = jsonDecode(response.body);
@@ -64,23 +67,34 @@ class AIRouteService {
           for (int i = 0; i < data['routes'].length; i++) {
             final route = data['routes'][i];
             final leg = route['legs'][0];
-            
-                         routes.add({
-               'route_id': 'route_$i',
-               'distance': ((leg['distance']['value'] as num?)?.toDouble() ?? 0.0) / 1000, // km
-               'duration': ((leg['duration']['value'] as num?)?.toDouble() ?? 0.0) / 60, // minutes
-               'traffic_duration': (leg['duration_in_traffic']?['value'] as num?)?.toDouble() ?? (leg['duration']['value'] as num?)?.toDouble() ?? 0.0,
-               'polyline_points': _decodePolyline(route['overview_polyline']['points']),
-               'steps': _extractRouteSteps(route['legs'][0]['steps']),
-               'traffic_level': _calculateTrafficLevel(leg),
-               'toll_roads': _checkTollRoads(route['legs'][0]['steps']),
-               'highways': _checkHighways(route['legs'][0]['steps']),
-             });
+
+            routes.add({
+              'route_id': 'route_$i',
+              'distance':
+                  ((leg['distance']['value'] as num?)?.toDouble() ?? 0.0) /
+                  1000, // km
+              'duration':
+                  ((leg['duration']['value'] as num?)?.toDouble() ?? 0.0) /
+                  60, // minutes
+              'traffic_duration':
+                  (leg['duration_in_traffic']?['value'] as num?)?.toDouble() ??
+                  (leg['duration']['value'] as num?)?.toDouble() ??
+                  0.0,
+              'polyline_points': _decodePolyline(
+                route['overview_polyline']['points'],
+              ),
+              'steps': _extractRouteSteps(route['legs'][0]['steps']),
+              'traffic_level': _calculateTrafficLevel(leg),
+              'toll_roads': _checkTollRoads(route['legs'][0]['steps']),
+              'highways': _checkHighways(route['legs'][0]['steps']),
+            });
           }
         }
 
         return routes;
       }
+    } on TimeoutException catch (_) {
+      print('⏱️ Route alternatives timeout, using fallback route');
     } catch (e) {
       print('❌ Error getting route alternatives: $e');
     }
@@ -115,23 +129,24 @@ class AIRouteService {
   ) async {
     final distance = (route['distance'] as num?)?.toDouble() ?? 0.0;
     final duration = (route['duration'] as num?)?.toDouble() ?? 0.0;
-    final trafficDuration = (route['traffic_duration'] as num?)?.toDouble() ?? 0.0;
+    final trafficDuration =
+        (route['traffic_duration'] as num?)?.toDouble() ?? 0.0;
     final trafficLevel = (route['traffic_level'] as num?)?.toDouble() ?? 0.0;
     final hasTolls = route['toll_roads'] as bool? ?? false;
     final hasHighways = route['highways'] as bool? ?? false;
 
     // Calculate traffic delay
     final trafficDelay = (trafficDuration / 60) - duration;
-    
+
     // Calculate efficiency score
     final efficiency = distance / duration; // km/min
-    
+
     // Calculate reliability score
     final reliability = 1.0 - (trafficDelay / duration);
-    
+
     // Calculate cost score
     final estimatedCost = _estimateRouteCost(distance, hasTolls);
-    
+
     // Calculate scenic score
     final scenicScore = _calculateScenicScore(route['steps']);
 
@@ -162,22 +177,36 @@ class AIRouteService {
         // Prioritize time and traffic
         score += (1.0 / (duration > 0 ? duration : 1)) * 40; // Time weight
         score += (1.0 - trafficLevel) * 30; // Traffic weight
-        score += ((analysis['reliability'] as num?)?.toDouble() ?? 0.0) * 20; // Reliability weight
-        score += ((analysis['efficiency'] as num?)?.toDouble() ?? 0.0) * 10; // Efficiency weight
+        score +=
+            ((analysis['reliability'] as num?)?.toDouble() ?? 0.0) *
+            20; // Reliability weight
+        score +=
+            ((analysis['efficiency'] as num?)?.toDouble() ?? 0.0) *
+            10; // Efficiency weight
         break;
 
       case RoutePreference.cheapest:
         // Prioritize distance and avoid tolls
         score += (1.0 / (distance > 0 ? distance : 1)) * 30; // Distance weight
-        score += ((route['toll_roads'] as bool?) ?? false ? 0.0 : 1.0) * 25; // No tolls weight
-        score += (1.0 / ((analysis['estimated_cost'] as num?)?.toDouble() ?? 1.0)) * 25; // Cost weight
-        score += ((analysis['efficiency'] as num?)?.toDouble() ?? 0.0) * 20; // Efficiency weight
+        score +=
+            ((route['toll_roads'] as bool?) ?? false ? 0.0 : 1.0) *
+            25; // No tolls weight
+        score +=
+            (1.0 / ((analysis['estimated_cost'] as num?)?.toDouble() ?? 1.0)) *
+            25; // Cost weight
+        score +=
+            ((analysis['efficiency'] as num?)?.toDouble() ?? 0.0) *
+            20; // Efficiency weight
         break;
 
       case RoutePreference.scenic:
         // Prioritize scenic routes
-        score += ((analysis['scenic_score'] as num?)?.toDouble() ?? 0.0) * 40; // Scenic weight
-        score += ((analysis['road_quality'] as num?)?.toDouble() ?? 0.0) * 25; // Road quality weight
+        score +=
+            ((analysis['scenic_score'] as num?)?.toDouble() ?? 0.0) *
+            40; // Scenic weight
+        score +=
+            ((analysis['road_quality'] as num?)?.toDouble() ?? 0.0) *
+            25; // Road quality weight
         score += (1.0 - trafficLevel) * 20; // Less traffic weight
         score += (1.0 / (duration > 0 ? duration : 1)) * 15; // Time weight
         break;
@@ -187,9 +216,15 @@ class AIRouteService {
         score += (1.0 / (duration > 0 ? duration : 1)) * 25; // Time weight
         score += (1.0 / (distance > 0 ? distance : 1)) * 20; // Distance weight
         score += (1.0 - trafficLevel) * 20; // Traffic weight
-        score += ((analysis['reliability'] as num?)?.toDouble() ?? 0.0) * 15; // Reliability weight
-        score += ((analysis['scenic_score'] as num?)?.toDouble() ?? 0.0) * 10; // Scenic weight
-        score += ((route['toll_roads'] as bool?) ?? false ? 0.0 : 1.0) * 10; // No tolls weight
+        score +=
+            ((analysis['reliability'] as num?)?.toDouble() ?? 0.0) *
+            15; // Reliability weight
+        score +=
+            ((analysis['scenic_score'] as num?)?.toDouble() ?? 0.0) *
+            10; // Scenic weight
+        score +=
+            ((route['toll_roads'] as bool?) ?? false ? 0.0 : 1.0) *
+            10; // No tolls weight
         break;
     }
 
@@ -201,7 +236,43 @@ class AIRouteService {
     List<Map<String, dynamic>> routes,
     RoutePreference preference,
   ) {
-    routes.sort((a, b) => ((b['score'] as num?)?.toDouble() ?? 0.0).compareTo((a['score'] as num?)?.toDouble() ?? 0.0));
+    switch (preference) {
+      case RoutePreference.cheapest:
+        // Cheapest = minimal estimated cost (distance + tolls factor)
+        routes.sort(
+          (a, b) => ((a['analysis']?['estimated_cost'] as num?)?.toDouble() ??
+                  double.infinity)
+              .compareTo(
+                ((b['analysis']?['estimated_cost'] as num?)?.toDouble() ??
+                    double.infinity),
+              ),
+        );
+        break;
+      case RoutePreference.fastest:
+        routes.sort(
+          (a, b) => ((a['duration'] as num?)?.toDouble() ?? double.infinity)
+              .compareTo(
+                ((b['duration'] as num?)?.toDouble() ?? double.infinity),
+              ),
+        );
+        break;
+      case RoutePreference.scenic:
+        routes.sort(
+          (b, a) => ((a['analysis']?['scenic_score'] as num?)?.toDouble() ??
+                  0.0)
+              .compareTo(
+                ((b['analysis']?['scenic_score'] as num?)?.toDouble() ?? 0.0),
+              ),
+        );
+        break;
+      case RoutePreference.balanced:
+      default:
+        routes.sort(
+          (a, b) => ((b['score'] as num?)?.toDouble() ?? 0.0).compareTo(
+            (a['score'] as num?)?.toDouble() ?? 0.0,
+          ),
+        );
+    }
     return routes;
   }
 
@@ -252,10 +323,11 @@ class AIRouteService {
   // Calculate traffic level
   static double _calculateTrafficLevel(Map<String, dynamic> leg) {
     final duration = leg['duration']['value'] as int;
-    final trafficDuration = leg['duration_in_traffic']?['value'] as int? ?? duration;
-    
+    final trafficDuration =
+        leg['duration_in_traffic']?['value'] as int? ?? duration;
+
     if (trafficDuration <= duration) return 0.0;
-    
+
     final delay = (trafficDuration - duration) / duration;
     return delay.clamp(0.0, 1.0);
   }
@@ -292,45 +364,56 @@ class AIRouteService {
   // Calculate scenic score
   static double _calculateScenicScore(List<Map<String, dynamic>> steps) {
     double scenicScore = 0.5; // Base score
-    
+
     for (final step in steps) {
       final instruction = step['instruction'].toString().toLowerCase();
-      
+
       // Scenic indicators
-      if (instruction.contains('coastal') || instruction.contains('beach')) scenicScore += 0.2;
-      if (instruction.contains('mountain') || instruction.contains('hill')) scenicScore += 0.15;
-      if (instruction.contains('park') || instruction.contains('garden')) scenicScore += 0.1;
-      if (instruction.contains('view') || instruction.contains('scenic')) scenicScore += 0.1;
-      
+      if (instruction.contains('coastal') || instruction.contains('beach'))
+        scenicScore += 0.2;
+      if (instruction.contains('mountain') || instruction.contains('hill'))
+        scenicScore += 0.15;
+      if (instruction.contains('park') || instruction.contains('garden'))
+        scenicScore += 0.1;
+      if (instruction.contains('view') || instruction.contains('scenic'))
+        scenicScore += 0.1;
+
       // Non-scenic indicators
-      if (instruction.contains('highway') || instruction.contains('freeway')) scenicScore -= 0.1;
-      if (instruction.contains('industrial') || instruction.contains('factory')) scenicScore -= 0.1;
+      if (instruction.contains('highway') || instruction.contains('freeway'))
+        scenicScore -= 0.1;
+      if (instruction.contains('industrial') || instruction.contains('factory'))
+        scenicScore -= 0.1;
     }
-    
+
     return scenicScore.clamp(0.0, 1.0);
   }
 
   // Calculate traffic risk
   static double _calculateTrafficRisk(double trafficLevel, double duration) {
-    return trafficLevel * (duration / 60); // Risk increases with time and traffic
+    return trafficLevel *
+        (duration / 60); // Risk increases with time and traffic
   }
 
   // Assess road quality
   static double _assessRoadQuality(List<Map<String, dynamic>> steps) {
     double quality = 0.7; // Base quality
-    
+
     for (final step in steps) {
       final instruction = step['instruction'].toString().toLowerCase();
-      
+
       // High quality roads
-      if (instruction.contains('highway') || instruction.contains('freeway')) quality += 0.1;
-      if (instruction.contains('main road') || instruction.contains('primary')) quality += 0.05;
-      
+      if (instruction.contains('highway') || instruction.contains('freeway'))
+        quality += 0.1;
+      if (instruction.contains('main road') || instruction.contains('primary'))
+        quality += 0.05;
+
       // Lower quality roads
-      if (instruction.contains('unpaved') || instruction.contains('dirt')) quality -= 0.2;
-      if (instruction.contains('narrow') || instruction.contains('small')) quality -= 0.1;
+      if (instruction.contains('unpaved') || instruction.contains('dirt'))
+        quality -= 0.2;
+      if (instruction.contains('narrow') || instruction.contains('small'))
+        quality -= 0.1;
     }
-    
+
     return quality.clamp(0.0, 1.0);
   }
 
@@ -353,16 +436,17 @@ class AIRouteService {
   // Calculate distance between two points
   static double _calculateDistance(LatLng pickup, LatLng dropoff) {
     const double earthRadius = 6371; // km
-    
+
     final lat1 = pickup.latitude * (pi / 180);
     final lat2 = dropoff.latitude * (pi / 180);
     final deltaLat = (dropoff.latitude - pickup.latitude) * (pi / 180);
     final deltaLng = (dropoff.longitude - pickup.longitude) * (pi / 180);
-    
-    final a = sin(deltaLat / 2) * sin(deltaLat / 2) +
-              cos(lat1) * cos(lat2) * sin(deltaLng / 2) * sin(deltaLng / 2);
+
+    final a =
+        sin(deltaLat / 2) * sin(deltaLat / 2) +
+        cos(lat1) * cos(lat2) * sin(deltaLng / 2) * sin(deltaLng / 2);
     final c = 2 * atan2(sqrt(a), sqrt(1 - a));
-    
+
     return earthRadius * c;
   }
 
@@ -379,9 +463,4 @@ class AIRouteService {
 }
 
 // Route preference enum
-enum RoutePreference {
-  fastest,
-  cheapest,
-  scenic,
-  balanced,
-}
+enum RoutePreference { fastest, cheapest, scenic, balanced }

@@ -8,6 +8,7 @@ class AIFareDisplay extends StatefulWidget {
   final DateTime rideTime;
   final VoidCallback? onFareCalculated;
   final Function(Map<String, dynamic>)? onFareDataCalculated;
+  final Map<String, dynamic>? selectedRoute; // optional override
 
   const AIFareDisplay({
     super.key,
@@ -16,6 +17,7 @@ class AIFareDisplay extends StatefulWidget {
     required this.rideTime,
     this.onFareCalculated,
     this.onFareDataCalculated,
+    this.selectedRoute,
   });
 
   @override
@@ -26,11 +28,24 @@ class _AIFareDisplayState extends State<AIFareDisplay> {
   Map<String, dynamic>? _fareData;
   bool _isLoading = true;
   bool _showBreakdown = false;
+  int _calcVersion = 0; // prevent stale UI updates
 
   @override
   void initState() {
     super.initState();
     _calculateAIFare();
+  }
+
+  @override
+  void didUpdateWidget(covariant AIFareDisplay oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final pickupChanged = oldWidget.pickup != widget.pickup;
+    final dropoffChanged = oldWidget.dropoff != widget.dropoff;
+    final timeChanged = oldWidget.rideTime != widget.rideTime;
+    final routeChanged = oldWidget.selectedRoute != widget.selectedRoute;
+    if (pickupChanged || dropoffChanged || timeChanged || routeChanged) {
+      _calculateAIFare();
+    }
   }
 
   Future<void> _calculateAIFare() async {
@@ -39,12 +54,41 @@ class _AIFareDisplayState extends State<AIFareDisplay> {
     });
 
     try {
+      final int version = ++_calcVersion;
+
+      // Instant quick estimate so UI shows a fare immediately
+      final quick = AIFareService.quickEstimateFare(
+        distanceKm:
+            widget.selectedRoute != null
+                ? ((widget.selectedRoute!['distance'] as num?)?.toDouble() ??
+                    0.0)
+                : AIFareService.distanceKm(widget.pickup, widget.dropoff),
+        rideTime: widget.rideTime,
+      );
+      if (!mounted || version != _calcVersion) return;
+      setState(() {
+        _fareData = quick;
+        _isLoading = false;
+      });
+
       final fareData = await AIFareService.predictSmartFare(
         pickup: widget.pickup,
         dropoff: widget.dropoff,
         rideTime: widget.rideTime,
+        routeInfoOverride:
+            widget.selectedRoute == null
+                ? null
+                : {
+                  'distance':
+                      (widget.selectedRoute!['distance'] as num?)?.toDouble() ??
+                      0.0,
+                  'duration':
+                      (widget.selectedRoute!['duration'] as num?)?.toDouble() ??
+                      0.0,
+                },
       );
 
+      if (!mounted || version != _calcVersion) return; // discard stale
       setState(() {
         _fareData = fareData;
         _isLoading = false;
@@ -54,6 +98,7 @@ class _AIFareDisplayState extends State<AIFareDisplay> {
       widget.onFareDataCalculated?.call(fareData);
     } catch (e) {
       print('❌ Error calculating AI fare: $e');
+      if (!mounted) return;
       setState(() {
         _isLoading = false;
       });
@@ -398,13 +443,12 @@ class _AIFareDisplayState extends State<AIFareDisplay> {
   String _getDemandLevelText(double level) {
     if (level >= 0.8) return 'Very High Demand';
     if (level >= 0.6) return 'High Demand';
-    if (level >= 0.4) return 'Medium Demand';
-    return 'Low Demand';
+    return 'Medium Demand';
   }
 
   String _getTimeMultiplierText(double multiplier) {
-    if (multiplier >= 1.3) return 'Late Night Premium';
-    if (multiplier >= 1.2) return 'Peak Hours';
-    return 'Standard Rate';
+    if (multiplier > 1.2) return 'Peak/late night pricing';
+    if (multiplier > 1.0) return 'Mild peak pricing';
+    return 'Standard pricing';
   }
 }

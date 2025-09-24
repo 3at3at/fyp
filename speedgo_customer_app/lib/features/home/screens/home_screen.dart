@@ -87,6 +87,8 @@ class _HomeScreenState extends State<HomeScreen> {
   final notification_service.NotificationService _notificationService =
       notification_service.NotificationService();
   int _unreadCount = 0;
+  bool _refreshingActiveRides = false;
+  DateTime? _nextActiveRefreshAt;
 
   static const CameraPosition _kGooglePlex = CameraPosition(
     target: LatLng(33.8935, 35.5018), // Beirut, Lebanon
@@ -739,7 +741,9 @@ class _HomeScreenState extends State<HomeScreen> {
               'Content-Type': 'application/json',
             },
           )
-          .timeout(const Duration(seconds: 5)); // Added timeout
+          .timeout(
+            const Duration(seconds: 20),
+          ); // Increased timeout for reliability
 
       print('🔍 Active rides response status: ${response.statusCode}');
       print('🔍 Active rides response body: ${response.body}');
@@ -1051,6 +1055,12 @@ class _HomeScreenState extends State<HomeScreen> {
   // Refresh active rides (called when screen becomes active)
   Future<void> _refreshActiveRides() async {
     try {
+      if (_refreshingActiveRides) return;
+      if (_nextActiveRefreshAt != null &&
+          DateTime.now().isBefore(_nextActiveRefreshAt!)) {
+        return;
+      }
+      _refreshingActiveRides = true;
       // First do an immediate UI state check
       await _immediateUIStateCheck();
 
@@ -1070,7 +1080,7 @@ class _HomeScreenState extends State<HomeScreen> {
               'Content-Type': 'application/json',
             },
           )
-          .timeout(const Duration(seconds: 5)); // Added timeout
+          .timeout(const Duration(seconds: 15));
 
       print('🔄 Refresh response status: ${response.statusCode}');
       print('🔄 Refresh response body: ${response.body}');
@@ -1240,14 +1250,12 @@ class _HomeScreenState extends State<HomeScreen> {
         }
       }
     } catch (e) {
-      if (e.toString().contains('Connection timed out') ||
-          e.toString().contains('SocketException')) {
-        print(
-          '⚠️ CUSTOMER: Connection timeout - server may be slow, will retry next cycle',
-        );
-      } else {
-        print('Error refreshing active rides: $e');
+      print('Error refreshing active rides: $e');
+      if (e.toString().contains('TimeoutException')) {
+        _nextActiveRefreshAt = DateTime.now().add(const Duration(seconds: 20));
       }
+    } finally {
+      _refreshingActiveRides = false;
     }
   }
 

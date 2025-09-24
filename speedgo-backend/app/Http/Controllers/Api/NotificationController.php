@@ -468,22 +468,26 @@ class NotificationController extends Controller
     /**
      * Send FCM notification
      */
-    protected function sendFcmNotification($token, $title, $body, $data = [])
+    public function sendFcmNotification($token, $title, $body, $data = [])
     {
         if (!$token) {
             Log::warning('FCM token not provided');
             return false;
         }
 
-        if (!$this->messaging) {
-            Log::warning('Firebase messaging not available - notification skipped');
-            return false;
-        }
-
         try {
             // Use Laravel HTTP client for FCM API
+            $serverKey = config('firebase.server_key')
+                ?? config('services.fcm.key')
+                ?? env('FCM_SERVER_KEY');
+
+            if (!$serverKey) {
+                Log::error('FCM server key missing: set firebase.server_key or FCM_SERVER_KEY');
+                return false;
+            }
+
             $response = Http::withHeaders([
-                'Authorization' => 'key=' . config('firebase.server_key'),
+                'Authorization' => 'key=' . $serverKey,
                 'Content-Type' => 'application/json',
             ])->post('https://fcm.googleapis.com/fcm/send', [
                 'to' => $token,

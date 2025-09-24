@@ -26,6 +26,7 @@ import 'package:speedgo_customer_app/services/notification_service.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
+import 'package:speedgo_customer_app/features/landing/landing_screen.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -72,8 +73,9 @@ class MyApp extends StatelessWidget {
           return MaterialApp(
             title: 'SpeedGo Customer',
             theme: themeService.currentTheme,
-            initialRoute: '/',
+            initialRoute: '/landing',
             routes: {
+              '/landing': (context) => const LandingScreen(),
               '/': (context) => const AuthWrapper(),
               '/login': (context) => const LoginScreen(),
               '/register': (context) => const RegistrationScreen(),

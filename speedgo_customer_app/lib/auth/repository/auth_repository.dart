@@ -24,7 +24,9 @@ class AuthRepository {
           )
           .timeout(const Duration(seconds: 8));
 
-      if (response.statusCode != 200 && response.statusCode != 201) {
+      if (response.statusCode == 401) {
+        throw Exception('Invalid credentials');
+      } else if (response.statusCode != 200 && response.statusCode != 201) {
         throw Exception('Server error (${response.statusCode})');
       }
 

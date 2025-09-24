@@ -15,6 +15,13 @@ import 'services/notification_service.dart';
 import 'features/notifications/screens/notifications_screen.dart';
 import 'features/notifications/services/notification_service.dart'
     as notification_service;
+import 'services/stats_events.dart';
+import 'features/landing/landing_screen.dart';
+import 'l10n/app_localizations.dart';
+import 'services/app_locale.dart';
+import 'features/profile/driver_profile_screen.dart';
+import 'features/settings/driver_settings_screen.dart';
+import 'services/availability_service.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -36,6 +43,7 @@ void main() async {
     print('❌ Notification service initialization failed: $error');
   });
 
+  await AppLocale.load();
   runApp(const SpeedGoDriverApp());
 }
 
@@ -44,17 +52,30 @@ class SpeedGoDriverApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return MaterialApp(
-      title: 'SpeedGo Driver',
-      theme: ThemeData(primarySwatch: Colors.blue),
-      home: const AuthGateDriver(),
-      routes: {
-        '/login': (context) => const LoginScreen(),
-        '/home': (context) => const HomeScreen(),
-        '/ride_requests': (context) => const RideRequestsScreen(),
-        '/manual_location': (context) => const ManualLocationScreen(),
-        '/my_rides': (context) => const MyRidesScreen(),
-        '/notifications': (context) => const NotificationsScreen(),
+    // React to runtime locale changes
+    return ValueListenableBuilder<String>(
+      valueListenable: AppLocale.localeCode,
+      builder: (context, localeCode, _) {
+        return MaterialApp(
+          title: 'SpeedGo Driver',
+          theme: ThemeData(primarySwatch: Colors.blue),
+          locale: Locale(localeCode),
+          supportedLocales: const [Locale('en'), Locale('ar')],
+          localizationsDelegates: AppLocalizations.globalDelegates,
+          initialRoute: '/landing',
+          routes: {
+            '/landing': (context) => const LandingScreen(),
+            '/': (context) => const AuthGateDriver(),
+            '/login': (context) => const LoginScreen(),
+            '/home': (context) => const HomeScreen(),
+            '/ride_requests': (context) => const RideRequestsScreen(),
+            '/manual_location': (context) => const ManualLocationScreen(),
+            '/my_rides': (context) => const MyRidesScreen(),
+            '/notifications': (context) => const NotificationsScreen(),
+            '/driver_profile': (context) => const DriverProfileScreen(),
+            '/driver_settings': (context) => const DriverSettingsScreen(),
+          },
+        );
       },
     );
   }
@@ -239,6 +260,9 @@ class _LoginScreenState extends State<LoginScreen>
             child: Column(
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
+                // Localizations instance
+                // Ensure localization is initialized in tree
+                Builder(builder: (context) => const SizedBox.shrink()),
                 // Animated Welcome Message
                 SlideTransition(
                   position: _welcomeSlide,
@@ -246,9 +270,9 @@ class _LoginScreenState extends State<LoginScreen>
                     opacity: _welcomeOpacity,
                     child: Column(
                       children: [
-                        const Text(
-                          'Welcome to SpeedGo',
-                          style: TextStyle(
+                        Text(
+                          AppLocalizations.of(context).t('welcome_to_speedgo'),
+                          style: const TextStyle(
                             fontSize: 28,
                             fontWeight: FontWeight.bold,
                             color: Color(0xFF2C3E50),
@@ -257,10 +281,10 @@ class _LoginScreenState extends State<LoginScreen>
                         ),
                         const SizedBox(height: 8),
                         Text(
-                          'Ready to start driving?',
-                          style: TextStyle(
+                          AppLocalizations.of(context).t('ready_to_drive'),
+                          style: const TextStyle(
                             fontSize: 16,
-                            color: const Color(0xFF7F8C8D),
+                            color: Color(0xFF7F8C8D),
                             letterSpacing: 0.5,
                           ),
                         ),
@@ -294,9 +318,9 @@ class _LoginScreenState extends State<LoginScreen>
                 const SizedBox(height: 32),
 
                 // SpeedGo Driver Text
-                const Text(
-                  'SpeedGo Driver',
-                  style: TextStyle(
+                Text(
+                  AppLocalizations.of(context).t('speedgo_driver'),
+                  style: const TextStyle(
                     fontSize: 24,
                     fontWeight: FontWeight.w600,
                     color: Color(0xFF2C3E50),
@@ -428,7 +452,7 @@ class _LoginScreenState extends State<LoginScreen>
           fontWeight: FontWeight.w500,
         ),
         decoration: InputDecoration(
-          hintText: 'Password',
+          hintText: AppLocalizations.of(context).t('password'),
           hintStyle: TextStyle(color: const Color(0xFF7F8C8D), fontSize: 16),
           prefixIcon: const Icon(
             Icons.lock_outline,
@@ -488,9 +512,9 @@ class _LoginScreenState extends State<LoginScreen>
                         strokeWidth: 2,
                       ),
                     )
-                    : const Text(
-                      'Sign In',
-                      style: TextStyle(
+                    : Text(
+                      AppLocalizations.of(context).t('sign_in'),
+                      style: const TextStyle(
                         color: Colors.white,
                         fontSize: 18,
                         fontWeight: FontWeight.w600,
@@ -517,17 +541,25 @@ class _HomeScreenState extends State<HomeScreen> {
   final notification_service.NotificationService _notificationService =
       notification_service.NotificationService();
   int _unreadCount = 0;
+  int _todayRides = 0;
+  double _todayEarnings = 0.0;
 
   @override
   void initState() {
     super.initState();
     _startRideRequestPolling();
     _loadUnreadCount();
+    _loadDriverStats();
+    // Refresh stats immediately when other screens report changes
+    StatsEvents.onChanged.listen((_) {
+      if (mounted) _loadDriverStats();
+    });
 
     // OPTIMIZATION: Reduced unread count refresh frequency
     Timer.periodic(const Duration(seconds: 30), (timer) {
       if (mounted) {
         _loadUnreadCount();
+        _loadDriverStats();
       }
     });
   }
@@ -539,6 +571,195 @@ class _HomeScreenState extends State<HomeScreen> {
     });
   }
 
+  Future<void> _loadDriverStats() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final token = prefs.getString('auth_token');
+      if (token == null) return;
+
+      final response = await http
+          .get(
+            Uri.parse(ApiConstants.driverStatsUrl),
+            headers: {
+              'Authorization': 'Bearer $token',
+              'Accept': 'application/json',
+            },
+          )
+          .timeout(const Duration(seconds: 10));
+
+      if (response.statusCode == 200) {
+        final data = jsonDecode(response.body);
+        int parsedTodayRides = 0;
+        double parsedTodayEarnings = 0.0;
+        // Prefer server provided values if present and valid
+        if (data['today_rides'] != null) {
+          parsedTodayRides =
+              (data['today_rides'] is int)
+                  ? data['today_rides'] as int
+                  : int.tryParse(data['today_rides'].toString()) ?? 0;
+        }
+        if (data['today_earnings'] != null) {
+          final val = data['today_earnings'];
+          parsedTodayEarnings =
+              (val is num)
+                  ? val.toDouble()
+                  : double.tryParse(val.toString()) ?? 0.0;
+        }
+
+        // If backend totals are off due to timezone, recompute from ride history today
+        try {
+          final historyResponse = await http
+              .get(
+                Uri.parse('${ApiConstants.driverRideHistoryUrl}?limit=50'),
+                headers: {
+                  'Authorization': 'Bearer $token',
+                  'Accept': 'application/json',
+                },
+              )
+              .timeout(const Duration(seconds: 10));
+          if (historyResponse.statusCode == 200) {
+            final history = jsonDecode(historyResponse.body);
+            final List rides =
+                (history['rides'] ?? history['data'] ?? []) as List? ?? [];
+            // Use LOCAL day to match what you expect in UI and profile
+            final nowLocal = DateTime.now();
+            int todayCount = 0;
+            double todayEarnings = 0.0;
+            final List<String> todaysRideIds = [];
+            final Set<String> countedIds = <String>{};
+            for (final r in rides) {
+              if (r is Map) {
+                final status = (r['status'] ?? '').toString().toLowerCase();
+                if (status != 'completed') continue;
+                final createdRaw = r['created_at']?.toString();
+                if (createdRaw == null || createdRaw.isEmpty) continue;
+                DateTime? created;
+                try {
+                  created = DateTime.parse(createdRaw);
+                } catch (_) {}
+                if (created == null) continue;
+                final local = created.toLocal();
+                if (local.year == nowLocal.year &&
+                    local.month == nowLocal.month &&
+                    local.day == nowLocal.day) {
+                  final idStr = (r['id'] ?? '').toString();
+                  if (!countedIds.contains(idStr)) {
+                    todayCount++;
+                    countedIds.add(idStr);
+                  }
+                  final add = _extractFare(r);
+                  if (add > 0)
+                    todayEarnings += add;
+                  else {
+                    final id = r['id']?.toString();
+                    if (id != null && id.isNotEmpty) todaysRideIds.add(id);
+                  }
+                }
+              }
+            }
+            // Use recomputed values when they differ
+            parsedTodayRides = todayCount;
+            parsedTodayEarnings = todayEarnings;
+
+            // If earnings still zero or incomplete, fetch details per ride id to sum fares
+            if (todaysRideIds.isNotEmpty) {
+              for (final rideId in todaysRideIds) {
+                try {
+                  final detailsResp = await http
+                      .get(
+                        Uri.parse(ApiConstants.getRideUrl(rideId)),
+                        headers: {
+                          'Authorization': 'Bearer $token',
+                          'Accept': 'application/json',
+                        },
+                      )
+                      .timeout(const Duration(seconds: 5));
+                  if (detailsResp.statusCode == 200) {
+                    final det = jsonDecode(detailsResp.body);
+                    dynamic source = det;
+                    if (source is Map && source['data'] != null)
+                      source = source['data'];
+                    if (source is Map && source['ride'] != null)
+                      source = source['ride'];
+                    double add = _extractFare(source);
+                    parsedTodayEarnings += add;
+                  }
+                } catch (_) {}
+              }
+            }
+          }
+        } catch (_) {}
+
+        if (mounted) {
+          setState(() {
+            _todayRides = parsedTodayRides;
+            _todayEarnings = parsedTodayEarnings;
+          });
+        }
+      }
+    } catch (_) {}
+  }
+
+  double _extractFare(dynamic source) {
+    if (source is Map) {
+      final List<dynamic> candidates = [
+        source['fare'],
+        source['ai_fare'],
+        source['base_fare'],
+        source['final_fare'],
+        source['fare_amount'],
+        source['amount'],
+        source['paid_amount'],
+        source['cash_collected'],
+        source['collected_amount'],
+        source['total_fare'],
+        source['driver_earnings'],
+        source['earnings'],
+        source['driver_share'],
+        source['price'],
+        source['total'],
+        source['payment_amount'],
+      ];
+      for (final c in candidates) {
+        final parsed = _parseAmount(c);
+        if (parsed != null && parsed > 0) return parsed;
+      }
+      // Common nested containers
+      final nestedMaps =
+          [
+            source['payment'],
+            source['summary'],
+            source['billing'],
+            source['totals'],
+          ].whereType<Map>();
+      for (final m in nestedMaps) {
+        final v = _extractFare(m);
+        if (v > 0) return v;
+      }
+    }
+    return 0.0;
+  }
+
+  double? _parseAmount(dynamic value) {
+    if (value == null) return null;
+    if (value is num) return value.toDouble();
+    final s = value.toString().trim();
+    if (s.isEmpty) return null;
+    // Remove currency symbols/letters, keep digits, dot, comma, minus
+    final cleaned = s.replaceAll(RegExp(r'[^0-9,.-]'), '');
+    if (cleaned.isEmpty) return null;
+    // Normalize comma/dot locales
+    String normalized = cleaned;
+    final commaCount = ",".allMatches(cleaned).length;
+    final dotCount = ".".allMatches(cleaned).length;
+    if (commaCount == 1 && dotCount == 0) {
+      normalized = cleaned.replaceAll(',', '.');
+    } else if (commaCount > 0 && dotCount > 0) {
+      normalized = cleaned.replaceAll(',', '');
+    }
+    return double.tryParse(normalized);
+  }
+
   @override
   void dispose() {
     _rideRequestTimer?.cancel();
@@ -548,12 +769,22 @@ class _HomeScreenState extends State<HomeScreen> {
   void _startRideRequestPolling() {
     // OPTIMIZATION: Reduced polling frequency for better performance
     _rideRequestTimer = Timer.periodic(const Duration(seconds: 20), (timer) {
-      _checkForNewRideRequests();
+      AvailabilityService.isAvailable().then((on) {
+        if (!on) return;
+        _checkForNewRideRequests();
+      });
     });
   }
 
   Future<void> _checkForNewRideRequests() async {
     try {
+      if (_nextRideRequestAllowedAt != null &&
+          DateTime.now().isBefore(_nextRideRequestAllowedAt!)) {
+        return;
+      }
+      // Quick ping reachability
+      final reachable = await _pingBackend();
+      if (!reachable) return;
       final prefs = await SharedPreferences.getInstance();
       final token = prefs.getString('auth_token');
 
@@ -567,7 +798,7 @@ class _HomeScreenState extends State<HomeScreen> {
               'Accept': 'application/json',
             },
           )
-          .timeout(const Duration(seconds: 8)); // OPTIMIZATION: Reduced timeout
+          .timeout(const Duration(seconds: 15));
 
       if (response.statusCode == 200) {
         final data = jsonDecode(response.body);
@@ -642,6 +873,24 @@ class _HomeScreenState extends State<HomeScreen> {
       }
     } catch (e) {
       print('❌ Error checking for new ride requests: $e');
+      if (e.toString().contains('TimeoutException')) {
+        _nextRideRequestAllowedAt = DateTime.now().add(
+          const Duration(seconds: 20),
+        );
+      }
+    }
+  }
+
+  DateTime? _nextRideRequestAllowedAt;
+
+  Future<bool> _pingBackend() async {
+    try {
+      final resp = await http
+          .get(Uri.parse(ApiConstants.baseUrl))
+          .timeout(const Duration(seconds: 3));
+      return resp.statusCode > 0;
+    } catch (_) {
+      return false;
     }
   }
 
@@ -658,15 +907,19 @@ class _HomeScreenState extends State<HomeScreen> {
     return AppBar(
       backgroundColor: Colors.white,
       elevation: 0,
-      title: const Text(
-        'SpeedGo Driver',
-        style: TextStyle(
+      title: Text(
+        AppLocalizations.of(context).t('speedgo_driver'),
+        style: const TextStyle(
           color: Color(0xFF2C3E50),
           fontSize: 20,
           fontWeight: FontWeight.w600,
         ),
       ),
       actions: [
+        IconButton(
+          onPressed: () => Navigator.pushNamed(context, '/driver_profile'),
+          icon: const Icon(Icons.person, color: Color(0xFF3498DB), size: 20),
+        ),
         // Notification history button with badge
         Stack(
           children: [
@@ -860,9 +1113,9 @@ class _HomeScreenState extends State<HomeScreen> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Text(
-                  'Welcome back!',
-                  style: TextStyle(
+                Text(
+                  AppLocalizations.of(context).t('welcome_back'),
+                  style: const TextStyle(
                     color: Color(0xFF2C3E50),
                     fontSize: 18,
                     fontWeight: FontWeight.w600,
@@ -870,9 +1123,9 @@ class _HomeScreenState extends State<HomeScreen> {
                 ),
                 const SizedBox(height: 4),
                 Text(
-                  'Ready to pick up some rides?',
-                  style: TextStyle(
-                    color: const Color(0xFF7F8C8D),
+                  AppLocalizations.of(context).t('ready_pickup'),
+                  style: const TextStyle(
+                    color: Color(0xFF7F8C8D),
                     fontSize: 14,
                   ),
                 ),
@@ -890,8 +1143,8 @@ class _HomeScreenState extends State<HomeScreen> {
         Expanded(
           child: _buildStatCard(
             icon: Icons.trending_up,
-            title: 'Today\'s Rides',
-            value: '12',
+            title: AppLocalizations.of(context).t('todays_rides'),
+            value: AppLocalizations.of(context).formatNumber(_todayRides),
             color: const Color(0xFFE67E22),
           ),
         ),
@@ -899,8 +1152,8 @@ class _HomeScreenState extends State<HomeScreen> {
         Expanded(
           child: _buildStatCard(
             icon: Icons.attach_money,
-            title: 'Earnings',
-            value: '\$85',
+            title: AppLocalizations.of(context).t('earnings'),
+            value: AppLocalizations.of(context).formatNumber(_todayEarnings),
             color: const Color(0xFF27AE60),
           ),
         ),
@@ -960,9 +1213,9 @@ class _HomeScreenState extends State<HomeScreen> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        const Text(
-          'Quick Actions',
-          style: TextStyle(
+        Text(
+          AppLocalizations.of(context).t('quick_actions'),
+          style: const TextStyle(
             color: Color(0xFF2C3E50),
             fontSize: 18,
             fontWeight: FontWeight.w600,
@@ -972,9 +1225,9 @@ class _HomeScreenState extends State<HomeScreen> {
 
         // Ride Requests Button
         _buildActionButton(
-          title: 'Ride Requests',
-          subtitle: 'View available rides',
-          icon: Icons.local_taxi,
+          title: AppLocalizations.of(context).t('ride_requests'),
+          subtitle: AppLocalizations.of(context).t('view_available_rides'),
+          icon: Icons.motorcycle,
           color: const Color(0xFF3498DB),
           onTap: () => Navigator.pushNamed(context, '/ride_requests'),
         ),
@@ -982,8 +1235,8 @@ class _HomeScreenState extends State<HomeScreen> {
 
         // My Rides Button
         _buildActionButton(
-          title: 'My Rides',
-          subtitle: 'Track your current rides',
+          title: AppLocalizations.of(context).t('my_rides'),
+          subtitle: AppLocalizations.of(context).t('track_current_rides'),
           icon: Icons.route,
           color: const Color(0xFF27AE60),
           onTap: () => Navigator.pushNamed(context, '/my_rides'),
@@ -992,14 +1245,14 @@ class _HomeScreenState extends State<HomeScreen> {
 
         // Manual Location Button - DISABLED FOR GPS ONLY
         _buildActionButton(
-          title: 'GPS Only',
-          subtitle: 'Live GPS tracking active',
+          title: AppLocalizations.of(context).t('gps_only'),
+          subtitle: AppLocalizations.of(context).t('gps_active'),
           icon: Icons.gps_fixed,
           color: const Color(0xFF27AE60),
           onTap:
               () => ScaffoldMessenger.of(context).showSnackBar(
-                const SnackBar(
-                  content: Text('Live GPS tracking is active!'),
+                SnackBar(
+                  content: Text(AppLocalizations.of(context).t('gps_active')),
                   backgroundColor: Colors.green,
                 ),
               ),

@@ -10,6 +10,8 @@ use App\Http\Controllers\Api\ChatController;
 use App\Http\Controllers\Api\NotificationController;
 use App\Http\Controllers\Api\NotificationV1Controller;
 use App\Http\Controllers\Api\CustomerController as Ctl;
+use App\Http\Controllers\Api\DriverController;
+use App\Http\Controllers\Api\FeedbackController;
 
 /*
 |--------------------------------------------------------------------------
@@ -72,8 +74,12 @@ Route::middleware('auth:sanctum')->group(function () {
     
     // Driver routes
     Route::prefix('driver')->group(function () {
+        Route::get('/profile', [DriverController::class, 'getProfile']);
+        Route::put('/profile', [DriverController::class, 'updateProfile']);
+        Route::post('/profile/avatar', [DriverController::class, 'uploadAvatar']);
         Route::get('/rides', [RideController::class, 'getDriverRides']);
         Route::get('/ride-history', [RideController::class, 'getDriverRideHistory']);
+        Route::get('/stats', [RideController::class, 'getDriverStats']);
         Route::get('/ride-requests', [RideController::class, 'getRideRequests']);
         Route::post('/accept-ride', [RideController::class, 'acceptRide']);
         Route::post('/reject-ride', [RideController::class, 'rejectRide']);
@@ -137,5 +143,8 @@ Route::middleware('auth:sanctum')->group(function () {
     // FCM Token management
     Route::post('/user/update-fcm-token', [NotificationController::class, 'updateCustomerFcmToken']);
     Route::post('/driver/update-fcm-token', [NotificationController::class, 'updateDriverFcmToken']);
+
+    // Feedback (rating) routes
+    Route::post('/feedback', [FeedbackController::class, 'store']);
 });
 

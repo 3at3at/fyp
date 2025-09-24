@@ -344,7 +344,15 @@ class _RideHistoryScreenState extends State<RideHistoryScreen> {
     final status = ride['status'] ?? 'unknown';
     final pickup = ride['pickup_location'] ?? 'Unknown';
     final dropoff = ride['dropoff_location'] ?? 'Unknown';
-    final fare = ride['fare'] ?? 0.0;
+    // Prefer AI/final fare over legacy fare
+    double fare = 0.0;
+    if (ride['ai_fare'] != null) {
+      fare = double.tryParse(ride['ai_fare'].toString()) ?? 0.0;
+    } else if (ride['final_fare'] != null) {
+      fare = double.tryParse(ride['final_fare'].toString()) ?? 0.0;
+    } else if (ride['fare'] != null) {
+      fare = double.tryParse(ride['fare'].toString()) ?? 0.0;
+    }
     final createdAt = ride['created_at'] ?? '';
     final scheduledAt = ride['scheduled_at'];
     final driverName = ride['driver']?['name'] ?? 'Unknown Driver';
@@ -782,15 +790,95 @@ class _RideHistoryScreenState extends State<RideHistoryScreen> {
     }
   }
 
-  void _rateRide(Map<String, dynamic> ride) {
-    // TODO: Implement rating functionality
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: const Text('Rating feature coming soon!'),
-        backgroundColor: const Color(0xFF3498DB),
-        behavior: SnackBarBehavior.floating,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-      ),
+  void _rateRide(Map<String, dynamic> ride) async {
+    double tempRating = 5;
+    final commentController = TextEditingController();
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) {
+        return AlertDialog(
+          title: const Text('Rate your ride'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              // Simple star row 1..5
+              Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: List.generate(5, (i) {
+                  final filled = i < tempRating.round();
+                  return IconButton(
+                    onPressed: () {
+                      tempRating = (i + 1).toDouble();
+                      (context as Element).markNeedsBuild();
+                    },
+                    icon: Icon(
+                      filled ? Icons.star : Icons.star_border,
+                      color: Colors.amber,
+                    ),
+                  );
+                }),
+              ),
+              const SizedBox(height: 8),
+              TextField(
+                controller: commentController,
+                maxLines: 3,
+                decoration: const InputDecoration(
+                  hintText: 'Optional comment',
+                  border: OutlineInputBorder(),
+                ),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('Cancel'),
+            ),
+            ElevatedButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: const Text('Submit'),
+            ),
+          ],
+        );
+      },
     );
+
+    if (confirmed != true) return;
+
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final token = prefs.getString('auth_token');
+      final response = await http.post(
+        Uri.parse('${ApiConstants.baseUrl}/feedback'),
+        headers: {
+          'Accept': 'application/json',
+          'Content-Type': 'application/json',
+          if (token != null) 'Authorization': 'Bearer $token',
+        },
+        body: jsonEncode({
+          'ride_id': ride['id'],
+          'rating': tempRating.round(),
+          'comment':
+              commentController.text.trim().isEmpty
+                  ? null
+                  : commentController.text.trim(),
+        }),
+      );
+
+      if (response.statusCode == 200 || response.statusCode == 201) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Thanks for your feedback!')),
+        );
+      } else {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Rating failed: ${response.statusCode}')),
+        );
+      }
+    } catch (e) {
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('Error: $e')));
+    }
   }
 }

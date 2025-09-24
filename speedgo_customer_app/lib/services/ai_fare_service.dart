@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:async';
 import 'dart:math';
 import 'package:http/http.dart' as http;
 import 'package:google_maps_flutter/google_maps_flutter.dart';
@@ -13,10 +14,12 @@ class AIFareService {
     required LatLng dropoff,
     required DateTime rideTime,
     Map<String, dynamic>? additionalFactors,
+    Map<String, dynamic>? routeInfoOverride,
   }) async {
     try {
-      // Calculate basic route info
-      final routeInfo = await _calculateRouteInfo(pickup, dropoff);
+      // Calculate basic route info or use override from selected route
+      final routeInfo =
+          routeInfoOverride ?? await _calculateRouteInfo(pickup, dropoff);
 
       // Get real-time factors
       final trafficLevel = await _getTrafficLevel(pickup, dropoff);
@@ -25,11 +28,13 @@ class AIFareService {
       final timeMultiplier = _calculateTimeMultiplier(rideTime);
 
       // Calculate AI-enhanced fare
-      final baseFare = _calculateBaseFare(routeInfo['distance']);
+      final baseFare = _calculateBaseFare(
+        (routeInfo['distance'] as num).toDouble(),
+      );
       final aiFare = _applyAIFactors(
         baseFare: baseFare,
-        distance: routeInfo['distance'],
-        duration: routeInfo['duration'],
+        distance: (routeInfo['distance'] as num).toDouble(),
+        duration: (routeInfo['duration'] as num).toDouble(),
         trafficLevel: trafficLevel,
         demandLevel: demandLevel,
         weatherImpact: weatherImpact,
@@ -72,22 +77,94 @@ class AIFareService {
     }
   }
 
+  // Quick, synchronous estimate shown instantly while network resolves
+  static Map<String, dynamic> quickEstimateFare({
+    required double distanceKm,
+    required DateTime rideTime,
+  }) {
+    final baseFare = _calculateBaseFare(distanceKm);
+    final trafficLevel = _quickTrafficLevel(rideTime.hour);
+    final demandLevel = _quickDemandLevel(rideTime.hour, rideTime.weekday);
+    final weatherImpact = _quickWeatherImpact(rideTime.month);
+    final timeMultiplier = _calculateTimeMultiplier(rideTime);
+
+    final aiFare = _applyAIFactors(
+      baseFare: baseFare,
+      distance: distanceKm,
+      duration: distanceKm * 2, // rough
+      trafficLevel: trafficLevel,
+      demandLevel: demandLevel,
+      weatherImpact: weatherImpact,
+      timeMultiplier: timeMultiplier,
+    );
+
+    return {
+      'base_fare': baseFare,
+      'ai_fare': aiFare,
+      'confidence': 0.6,
+      'factors': {
+        'distance': distanceKm,
+        'duration': distanceKm * 2,
+        'traffic_level': trafficLevel,
+        'demand_level': demandLevel,
+        'weather_impact': weatherImpact,
+        'traffic_impact': _calculateTrafficImpact(baseFare, trafficLevel),
+        'demand_impact': _calculateDemandImpact(baseFare, demandLevel),
+        'weather_impact_amount': _calculateWeatherImpact(
+          baseFare,
+          weatherImpact,
+        ),
+        'time_multiplier': timeMultiplier,
+      },
+      'route_info': {'distance': distanceKm, 'duration': distanceKm * 2},
+      'prediction_time': DateTime.now().toIso8601String(),
+    };
+  }
+
+  // Expose distance calculator
+  static double distanceKm(LatLng a, LatLng b) {
+    return _calculateDistance(a, b);
+  }
+
+  static double _quickTrafficLevel(int hour) {
+    if ((hour >= 7 && hour <= 9) || (hour >= 17 && hour <= 19)) return 0.6;
+    if ((hour >= 10 && hour <= 16) || (hour >= 20 && hour <= 22)) return 0.35;
+    return 0.15;
+  }
+
+  static double _quickDemandLevel(int hour, int weekday) {
+    if (weekday == 6 || weekday == 7) {
+      if (hour >= 20 || hour <= 2) return 0.75;
+      return 0.55;
+    }
+    if ((hour >= 7 && hour <= 9) || (hour >= 17 && hour <= 19)) return 0.85;
+    if (hour >= 12 && hour <= 14) return 0.65;
+    return 0.4;
+  }
+
+  static double _quickWeatherImpact(int month) {
+    // Rainier season → slight increase
+    return (month >= 11 || month <= 3) ? 1.1 : 1.0;
+  }
+
   // Calculate basic route information
   static Future<Map<String, dynamic>> _calculateRouteInfo(
     LatLng pickup,
     LatLng dropoff,
   ) async {
     try {
-      final response = await http.get(
-        Uri.parse(
-          'https://maps.googleapis.com/maps/api/directions/json?'
-          'origin=${pickup.latitude},${pickup.longitude}'
-          '&destination=${dropoff.latitude},${dropoff.longitude}'
-          '&key=AIzaSyDUAPMhKz0uqqwkVoWTdwpb0U9QSlpYHqE'
-          '&departure_time=now'
-          '&traffic_model=best_guess',
-        ),
-      );
+      final response = await http
+          .get(
+            Uri.parse(
+              'https://maps.googleapis.com/maps/api/directions/json?'
+              'origin=${pickup.latitude},${pickup.longitude}'
+              '&destination=${dropoff.latitude},${dropoff.longitude}'
+              '&key=AIzaSyDUAPMhKz0uqqwkVoWTdwpb0U9QSlpYHqE'
+              '&departure_time=now'
+              '&traffic_model=best_guess',
+            ),
+          )
+          .timeout(const Duration(seconds: 6));
 
       if (response.statusCode == 200) {
         final data = jsonDecode(response.body);
@@ -104,6 +181,8 @@ class AIFareService {
           };
         }
       }
+    } on TimeoutException catch (_) {
+      print('⏱️ Directions timeout, using fallback route info');
     } catch (e) {
       print('❌ Error calculating route info: $e');
     }

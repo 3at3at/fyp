@@ -5,6 +5,7 @@ import 'package:geolocator/geolocator.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 import '../../../config/api_constants.dart';
+import '../../../services/availability_service.dart';
 
 class DriverLocationUpdater extends StatefulWidget {
   const DriverLocationUpdater({super.key});
@@ -36,6 +37,10 @@ class _DriverLocationUpdaterState extends State<DriverLocationUpdater> {
 
   Future<void> _updateLocation() async {
     try {
+      // Respect availability (offline: skip location updates)
+      if (!await AvailabilityService.isAvailable()) {
+        return;
+      }
       print('🔄 Starting location update...');
 
       // Check location services
@@ -62,7 +67,9 @@ class _DriverLocationUpdaterState extends State<DriverLocationUpdater> {
       // OPTIMIZATION: Reduced GPS accuracy and timeout for faster response
       final position = await Geolocator.getCurrentPosition(
         desiredAccuracy: LocationAccuracy.medium, // Reduced accuracy for speed
-      ).timeout(const Duration(seconds: 5)); // Reduced timeout
+      ).timeout(
+        const Duration(seconds: 10),
+      ); // Increased timeout for reliability
 
       print('📍 Got GPS position: ${position.latitude}, ${position.longitude}');
 
@@ -90,7 +97,9 @@ class _DriverLocationUpdaterState extends State<DriverLocationUpdater> {
               'source': 'gps_auto', // Mark as automatic GPS update
             }),
           )
-          .timeout(const Duration(seconds: 5)); // OPTIMIZATION: Reduced timeout
+          .timeout(
+            const Duration(seconds: 10),
+          ); // Increased timeout for reliability
 
       if (response.statusCode == 200) {
         print('✅ Location updated successfully');
